@@ -1,0 +1,90 @@
+# fb2k-cover-fallback
+
+An album art panel script for [foobar2000](https://www.foobar2000.org/) that shows your **local** cover art first and only goes to the **web** when there is none.
+
+1. **Local art**: embedded art, or image files in the album folder, using your own *Preferences → Display → Album art → Front cover* settings
+2. **Cache**: covers this panel downloaded before
+3. **Web**: Deezer → iTunes → Discogs (optional)
+
+Downloaded covers can also be saved to the album folder as `cover.jpg`. foobar2000 then treats them as local art from then on, and so does every other player.
+
+## Features
+
+- No API keys needed for Deezer and iTunes (Discogs needs a free personal token)
+- Large covers: 1000 px (Deezer), 1200 px (iTunes), ~600 px (Discogs)
+- Matching that tolerates common tag variations:
+  - ignores edition and disc text, so `Album Name (2CD Deluxe) CD1` → `Album Name`
+  - handles `- Disc 1`, `[CD2]`, `(Диск 1)`, `- Single`, `- EP`, a leading "The", and diacritics
+  - compilations (Various Artists) are matched by album title, even if the *Album Artist* tag has the value twice
+  - tracks without an *Album Artist* tag get a second, compilation-only search
+- CD1 and CD2 of the same album share one download
+- Albums it couldn't find are remembered, and it searches again after 7 days (configurable)
+- Lookups run in the background, and skipping tracks mid-search never shows the wrong cover
+- Follows the playing track, or the focused track when playback is stopped
+- Uses your Default UI / Columns UI font and colours
+
+## Requirements
+
+- foobar2000 v2 (32- or 64-bit)
+- A script panel host with the Spider Monkey Panel API:
+  - [JSplitter](https://hydrogenaud.io/index.php/topic,126743.0.html), or
+  - [Spider Monkey Panel x64](https://github.com/marc2k3/spider-monkey-panel-x64), or
+  - the original Spider Monkey Panel (32-bit)
+- Windows 10 1803 or later, because images are downloaded with the built-in `curl.exe`
+
+## Installation
+
+1. Add a JSplitter / Spider Monkey Panel to your layout.
+2. Open the panel's script editor and paste in the contents of `web_cover_fallback.js` (or point the panel at the file).
+3. Play something. Albums with no local art show *Searching web…* and then the cover.
+
+## Usage
+
+Right-click the panel:
+
+| Menu item | What it does |
+|---|---|
+| Search web again for this album | Ignores the cache and the not-found list for the current album |
+| Save downloaded covers to album folder (cover.jpg) | Off by default. Never overwrites an existing `cover.jpg` |
+| Web sources → Deezer / iTunes / Discogs | Turn sources on or off. They are searched in this order |
+| Web sources → Set Discogs token… | See below |
+| Open cache folder | Opens `<foobar2000 profile>\web_cover_cache\` |
+| Forget 'not found' albums | Searches all previously missed albums again |
+| Panel properties… | All settings, including the iTunes store country and the retry interval |
+
+**Shift + right-click** opens the host's own menu.
+
+### Discogs
+
+Discogs has the widest catalogue (budget compilations, regional releases, rarities) but its API requires a token:
+
+1. On discogs.com go to **Settings → Developers → Generate new token**.
+2. Right-click the panel → **Web sources → Set Discogs token…** and paste it.
+
+The token is stored in the panel properties and hidden in console messages.
+
+### iTunes store country
+
+If most of your music is from one region, set *WCF.iTunes store country* in Panel properties (e.g. `RU`, `KZ`, `DE`). Each store has a different catalogue.
+
+## Troubleshooting
+
+Open **View → Console**. Every line from this script starts with `[WebCover]`:
+
+- `Deezer: "Artist - Album" for "Artist - Album"`: found, shows which result was used
+- `not found: Artist - Album`: no source had a match. Check the tags
+- `HTTP 401 …discogs…`: the Discogs token is wrong or was revoked
+- `download failed` / `cannot start curl`: check that `curl.exe` runs from a command prompt
+
+If an album is not found, look at the exact artist and album in the `not found` line. Extra text in the tag is the usual cause.
+
+## How it works
+
+- Local art is requested with `utils.GetAlbumArtAsyncV2`, so it follows foobar2000's own embedded-vs-external preferences.
+- Web searches use `Msxml2.ServerXMLHTTP.6.0` asynchronously.
+- Images are downloaded by `curl.exe` into the cache folder under ASCII-only file names (a hash of artist + album), so non-Latin paths are never passed on a command line. Image URLs are checked against a strict pattern before use.
+- The optional copy to the album folder uses `Scripting.FileSystemObject`, which handles Unicode paths.
+
+## License
+
+[MIT](LICENSE)
