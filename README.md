@@ -28,8 +28,7 @@ Downloaded covers can also be saved to the album folder as `cover.jpg`. foobar20
 - foobar2000 v2 (32- or 64-bit)
 - A script panel host with the Spider Monkey Panel API:
   - [JSplitter](https://github.com/dima-lur/jsplitter/releases), or
-  - [Spider Monkey Panel x64](https://github.com/marc2k3/spider-monkey-panel-x64), or
-  - the original Spider Monkey Panel (32-bit)
+  - the original [Spider Monkey Panel](https://github.com/TheQwertiest/foo_spider_monkey_panel) (32-bit only)
 - Windows 10 1803 or later, because images are downloaded with the built-in `curl.exe`
 
 ## Installation
