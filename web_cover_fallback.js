@@ -6,9 +6,11 @@
  *   1. Local art the normal foobar2000 way (embedded / folder files, per
  *      Preferences > Display > Album art > Front cover)
  *   2. This panel's own cache (covers it downloaded earlier)
- *   3. Web: Deezer, iTunes (no API key needed), then Discogs (needs a free personal
- *      access token: discogs.com > Settings > Developers > Generate new token,
- *      then right-click the panel > Web sources > Set Discogs token)
+ *   3. Web: Deezer, iTunes, Discogs, then MusicBrainz / Cover Art Archive
+ *      (off by default: slow, and often busy).
+ *      Only Discogs needs a key, a free personal access token: discogs.com >
+ *      Settings > Developers > Generate new token, then right-click the panel >
+ *      Web sources > Set Discogs token
  *
  * Downloaded covers go to <profile>\web_cover_cache\. Optionally (right-click menu)
  * they are also copied to the album folder as cover.jpg, so every foobar2000 panel
@@ -19,7 +21,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.4' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.5' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -27,6 +29,7 @@ const PROP = {
     deezer: ['WCF.Source: Deezer', true],
     itunes: ['WCF.Source: iTunes', true],
     discogs: ['WCF.Source: Discogs', true],
+    musicbrainz: ['WCF.Source: MusicBrainz', false],
     discogsToken: ['WCF.Discogs personal access token', ''],
     itunesCountry: ['WCF.iTunes store country (2 letters)', 'US'],
     missRetryDays: ['WCF.Retry not-found albums after (days)', 7],
@@ -36,10 +39,13 @@ for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.0';
+const UA = 'foobar2000-WebCoverFallback/1.5';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
-const MIN_SCORE = 3; // see score(): at least one of artist/album must match exactly
+const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
+const EXACT_SCORE = 4; // see score(): artist and album both match
+const MIN_SCORE = 3;   // one of them matches, the other is contained. Used only if no source has an exact match
+const MATCH_RULES = 5; // raise when matching or sources change: old "not found" entries are then dropped
 const DT_FLAGS = 0x00000001 | 0x00000004 | 0x00000020 | 0x00008000; // CENTER | VCENTER | SINGLELINE | END_ELLIPSIS
 const MF_STRING = 0, MF_GRAYED = 1;
 const VK_SHIFT = 0x10;
@@ -59,7 +65,8 @@ let hasLocal = false;
 let src = null, scaled = null, imgX = 0, imgY = 0;
 let status = '';
 let misses = {};
-const inflight = new Map(); // cache key -> Promise<'ok'|'miss'|'fail'>
+const paused = new Map(); // cache key -> time of the last failed search or download
+const inflight = new Map(); // cache key -> Promise<'ok'|'miss'|'fail'|'offline'>
 let font = null, colours = { text: 0xFFC0C0C0 | 0, bg: 0xFF202020 | 0 };
 
 // ---------- title formatting ----------
@@ -78,11 +85,12 @@ function ensureDir() {
 function loadMisses() {
     try {
         if (fso.FileExists(MISSES_FILE)) misses = JSON.parse(fso.OpenTextFile(MISSES_FILE, 1).ReadAll()) || {};
+        if (misses.rules !== MATCH_RULES) misses = {}; // saved by a version that searched differently
     } catch (e) { misses = {}; }
 }
 
 function saveMisses() {
-    try { const f = fso.CreateTextFile(MISSES_FILE, true); f.Write(JSON.stringify(misses)); f.Close(); }
+    try { const f = fso.CreateTextFile(MISSES_FILE, true); f.Write(JSON.stringify(Object.assign({}, misses, { rules: MATCH_RULES }))); f.Close(); }
     catch (e) { log('cannot write ' + MISSES_FILE + ': ' + e.message); }
 }
 
@@ -90,6 +98,8 @@ function isRecentMiss(key) {
     const t = misses[key];
     return !!t && (Date.now() - t) < props.missRetryDays * 864e5;
 }
+
+function isPaused(key) { return paused.has(key) && Date.now() - paused.get(key) < PAUSE_MS; }
 
 function fnv(str, seed) {
     let h = seed >>> 0;
@@ -106,28 +116,56 @@ function cacheKey(artist, album) {
 function cachePath(key) { return CACHE_DIR + '\\' + key + '.jpg'; }
 
 // ---------- matching ----------
-const EDITION_WORDS = 'edition|remaster|remastered|deluxe|version|bonus|expanded|anniversary|mono|stereo|explicit|reissue|special';
-const RE_BRACKET_EDITION = new RegExp('\\s*[\\(\\[][^\\)\\]]*(' + EDITION_WORDS + ')[^\\)\\]]*[\\)\\]]', 'gi');
-const RE_DASH_EDITION = new RegExp('\\s+-\\s+[^-]*(' + EDITION_WORDS + ')[^-]*$', 'i');
+const RU_DISC = '\u0434\u0438\u0441\u043a'; // "disc" in Russian
+const EDITION_WORDS = 'editions?|remaster\\w*|deluxe|versions?|bonus|expanded|anniversary|mono|stereo|explicit|reissue|special|limited|collector\\w*|promo';
+// A bracket with one of these words says nothing about which album it is: "(Deluxe Edition)", "(2CD)", "[FLAC]"
+const RE_JUNK_WORD = new RegExp('\\b(' + EDITION_WORDS + '|\\d*\\s*cds?|cd\\s*\\d+|dis[ck]\\s*\\d+|flac|mp3|lossless|\\d+\\s*kbps)\\b|^\\s*(\\d+\\s*)?' + RU_DISC + '\\s*\\d', 'i');
+// ...but these tell albums apart, so they stay: "(Part 2)", "(Live 1995)"
+const RE_KEEP_WORD = /\b(vol|volume|part|pt|live|series|chapter|session|sessions|book|act|no)\b/i;
+const RE_DASH_EDITION = /\s+-\s+([^-]*\b(edition|remaster\w*|version|reissue|deluxe|expanded)(\s+\d{4})?|mono|stereo)\s*$/i;
+// trailing "CD1", "- Disc 2", ", CD 1", "CD2 - Name of the disc", "Disc 2" in Russian. Whole words only.
+const RE_DISC_TAIL = new RegExp('[\\s\\-,:]+(cd|dis[ck]|' + RU_DISC + ')\\s*\\d+(\\s*[-:]\\s.*)?\\s*$', 'i');
 
-// "(2CD)", "[CD1]", "(Disc 2)", "(Disk 1)" in Russian ...
-const RE_DISC_BRACKET = /\s*[\(\[]\s*(\d+\s*cds?|cd\s*\d*|dis[ck]\s*\d+|\u0434\u0438\u0441\u043a\s*\d+)[^\)\]]*[\)\]]/gi;
-// trailing "CD1", "- Disc 2", ", CD 1", "Disk 2" in Russian
-const RE_DISC_TAIL = /[\s\-,:]*(cd|dis[ck]|\u0434\u0438\u0441\u043a)\s*\d+\s*$/i;
+// Text inside a bracket that is not part of the title
+function isJunk(text) {
+    const t = text.trim();
+    if (/\b(live|vol|volume|part|pt)\b/i.test(t)) return false; // even in "(Live, 2CD)"
+    if (RE_JUNK_WORD.test(t) || /^(19|20)\d\d$/.test(t) || /^(web|vinyl|lp)$/i.test(t)) return true;
+    if (RE_KEEP_WORD.test(t) || /(^|\s)(19|20)\d\d$/.test(t) || /^(19|20)\d\d\s*-/.test(t)) return false;
+    // catalogue numbers: "ABCD 121", "ABCCD5", "01234-56789-2", "abcd14cd"
+    if (/^[A-Z0-9 .\/_-]+$/.test(t)) {
+        const digits = t.replace(/\D/g, '').length;
+        return t.length >= 5 && (/[A-Z]/.test(t) ? digits >= 2 || (digits === 1 && t.length >= 6 && !/\s/.test(t)) : digits >= 6);
+    }
+    return /^[a-z]{3,}[ -]?\d{2,}(cd)?$/.test(t);
+}
 
-// Album title without edition/disc decorations, original case kept (used for web queries and cache keys)
+// Album title without edition/disc/release decorations, original case kept (used for web queries and cache keys)
 function cleanTitle(s) {
-    let t = (s || '').trim(), prev;
+    const full = (s || '').replace(/_+/g, ' ').trim();
+    // release-style names: "Album-(ABC05CD)-1997-GROUP"
+    let t = full.replace(/\s*-\s*\(([^)]*)\)-.*$/, (m, inner) => isJunk(inner) ? '' : m), prev;
     do {
         prev = t;
-        t = t.replace(RE_BRACKET_EDITION, '')
-            .replace(RE_DISC_BRACKET, '')
+        t = t.replace(/\s*[(\[]([^)\]]*)[)\]]/g, (m, inner) => isJunk(inner) ? ' ' : m)
             .replace(RE_DISC_TAIL, '')
             .replace(RE_DASH_EDITION, '')
             .replace(/\s+-\s+(single|ep)$/i, '')
+            .replace(/\s+(flac|mp3)$/i, '')
+            .replace(/\s+/g, ' ')
             .trim();
     } while (t !== prev && t);
-    return t || (s || '').trim();
+    return t || full;
+}
+
+// Shorter title for a second try: no soundtrack wording, no brackets unless they tell albums apart
+function looseTitle(s) {
+    const t = s.replace(/\s*[(\[]([^)\]]*)[)\]]/g, (m, inner) =>
+        RE_KEEP_WORD.test(inner) || /\d|\b(re)?mix(es|ed)?\b|\bacoustic\b|\binstrumentals?\b/i.test(inner) ? m : '')
+        .replace(/\s*[-:,]?\s+(original\s+(motion\s+picture\s+)?(soundtrack|score)|(the\s+)?soundtrack|ost)\s*$/i, '')
+        .replace(/^ost\s+/i, '')
+        .trim();
+    return t || s;
 }
 
 function norm(s) {
@@ -162,21 +200,29 @@ function isVarious(artist) {
     return parts.length > 0 && parts.every(p => VARIOUS.includes(norm(p)));
 }
 
-// 0 = reject. Exact album = 2, contained = 1. Same for artist (VA albums get 1 for free).
+// Spaces are ignored, so "Album Name" equals "AlbumName"
+function same(a, b) { return !!a && a.replace(/ /g, '') === b.replace(/ /g, ''); }
+// One contains the other, whole words only
+function contains(a, b) { return !!a && !!b && ((' ' + a + ' ').includes(' ' + b + ' ') || (' ' + b + ' ').includes(' ' + a + ' ')); }
+// Numbers other than years. "Album 2" must not match "Album"
+function numbers(s) { return (s.match(/\d+/g) || []).filter(n => !/^(19|20)\d\d$/.test(n)).join(' '); }
+
+// 0 = reject. Album and artist each give 2 if they match, 1 if one contains the other.
 function score(wantArtist, wantAlbum, gotArtist, gotAlbum, va) {
     const b1 = norm(wantAlbum), b2 = norm(gotAlbum);
     let s;
-    if (b1 && b1 === b2) s = 2;
-    else if (b1 && b2 && (b1.includes(b2) || b2.includes(b1))) s = 1;
+    if (same(b1, b2)) s = 2;
+    else if (contains(b1, b2) && numbers(b1) === numbers(b2)) s = 1;
     else return 0;
 
-    if (va) return s + 1;
+    if (va) return s < 2 ? 0 : isVarious(gotArtist) ? EXACT_SCORE : MIN_SCORE; // compilations need the exact title
     const a1 = norm(wantArtist), a2 = norm(gotArtist);
-    if (a1 && a1 === a2) return s + 2;
-    if (a1 && a2 && (a1.includes(a2) || a2.includes(a1))) return s + 1;
+    if (same(a1, a2)) return s + 2;
+    if (contains(a1, a2)) return s + 1;
     return 0;
 }
 
+// Best result with its score, or null.
 // onlyVarious: accept only compilations (used when the track has no Album Artist tag)
 function pickBest(items, artist, album, va, onlyVarious) {
     let best = null, bestScore = 0;
@@ -186,13 +232,16 @@ function pickBest(items, artist, album, va, onlyVarious) {
         const s = score(artist, album, it.artist, it.album, va);
         if (s > bestScore) { best = it; bestScore = s; }
     }
-    return bestScore >= MIN_SCORE ? best : null;
+    return bestScore >= MIN_SCORE ? Object.assign({ score: bestScore }, best) : null;
 }
 
 // ---------- web ----------
 function redact(url) { return url.replace(/token=[^&]+/i, 'token=***'); }
 
-function httpGetJson(url) {
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+// Resolves to { status, json }. Status 0 = no usable answer.
+function httpGet(url) {
     return new Promise(resolve => {
         let xhr;
         try {
@@ -200,7 +249,7 @@ function httpGetJson(url) {
             xhr.open('GET', url, true);
             xhr.setRequestHeader('User-Agent', UA);
             xhr.send();
-        } catch (e) { log('request failed: ' + e.message); resolve(null); return; }
+        } catch (e) { log('request failed: ' + e.message); resolve({ status: 0, json: null }); return; }
 
         const t0 = Date.now();
         const timer = setInterval(() => {
@@ -208,13 +257,28 @@ function httpGetJson(url) {
             try { state = xhr.readyState; } catch (e) { state = -1; }
             if (state !== 4 && Date.now() - t0 < HTTP_TIMEOUT_MS) return;
             clearInterval(timer);
-            if (state !== 4) { try { xhr.abort(); } catch (e) { } log('timeout: ' + redact(url)); resolve(null); return; }
+            if (state !== 4) { try { xhr.abort(); } catch (e) { } log('timeout: ' + redact(url)); resolve({ status: 0, json: null }); return; }
             try {
-                if (xhr.status !== 200) { log('HTTP ' + xhr.status + ': ' + redact(url)); resolve(null); return; }
-                resolve(JSON.parse(xhr.responseText));
-            } catch (e) { log('bad response: ' + e.message); resolve(null); }
+                if (xhr.status !== 200) { resolve({ status: xhr.status, json: null }); return; }
+                resolve({ status: 200, json: JSON.parse(xhr.responseText) });
+            } catch (e) { log('bad response: ' + e.message); resolve({ status: 0, json: null }); }
         }, 100);
     });
+}
+
+let netErrors = 0; // searches that got no answer; such an album must not be remembered as "not found"
+
+// JSON or null. A busy server (429, 5xx) gets two more tries.
+async function httpGetJson(url) {
+    for (let attempt = 1; ; attempt++) {
+        const r = await httpGet(url);
+        if (r.json) return r.json;
+        const busy = r.status === 429 || r.status >= 500;
+        if (busy && attempt < 3) { await sleep(1500 * attempt); continue; }
+        if (r.status) log('HTTP ' + r.status + ': ' + redact(url));
+        if (busy || !r.status) netErrors++;
+        return null;
+    }
 }
 
 async function searchDeezer(artist, album, va, onlyVarious) {
@@ -222,6 +286,7 @@ async function searchDeezer(artist, album, va, onlyVarious) {
     const queries = va
         ? ['album:"' + q(album) + '"', album]
         : ['artist:"' + q(artist) + '" album:"' + q(album) + '"', artist + ' ' + album];
+    let backup = null;
     for (const query of queries) {
         const j = await httpGetJson('https://api.deezer.com/search/album?limit=15&q=' + encodeURIComponent(query));
         const data = j && Array.isArray(j.data) ? j.data : [];
@@ -230,15 +295,16 @@ async function searchDeezer(artist, album, va, onlyVarious) {
             album: x.title || '',
             url: x.cover_xl || x.cover_big || '',
         })), artist, album, va, onlyVarious);
-        if (best) return best;
+        if (best && best.score >= EXACT_SCORE) return best;
+        backup = backup || best;
     }
-    return null;
+    return backup;
 }
 
 async function searchItunes(artist, album, va, onlyVarious) {
     const country = (props.itunesCountry || 'US').toString().trim().slice(0, 2) || 'US';
     const term = va ? album : artist + ' ' + album;
-    const j = await httpGetJson('https://itunes.apple.com/search?media=music&entity=album&limit=15&country=' +
+    const j = await httpGetJson('https://itunes.apple.com/search?media=music&entity=album&limit=50&country=' +
         encodeURIComponent(country) + '&term=' + encodeURIComponent(term));
     const data = j && Array.isArray(j.results) ? j.results : [];
     return pickBest(data.map(x => ({
@@ -269,28 +335,77 @@ async function searchDiscogs(artist, album, va, onlyVarious) {
     }), artist, album, va, onlyVarious);
 }
 
+// MusicBrainz allows one request per second
+let mbNext = 0;
+async function mbGetJson(path) {
+    const now = Date.now(), at = Math.max(now, mbNext);
+    mbNext = at + 1100;
+    if (at > now) await sleep(at - now);
+    return httpGetJson('https://musicbrainz.org/ws/2/' + path);
+}
+
+// Finds the album on MusicBrainz; the picture comes from the Cover Art Archive
+async function searchMusicBrainz(artist, album, va, onlyVarious) {
+    const q = s => '"' + s.replace(/["\\]/g, ' ') + '"';
+    const j = await mbGetJson('release-group?fmt=json&limit=15&query=' + encodeURIComponent(
+        'artist:' + q(va ? 'Various Artists' : artist) + ' AND releasegroup:' + q(album)));
+    const groups = j && Array.isArray(j['release-groups']) ? j['release-groups'] : [];
+    // the album before a single or a live album of the same name
+    const rank = g => (g['primary-type'] === 'Album' ? 0 : g['primary-type'] === 'EP' ? 2 : 4) + ((g['secondary-types'] || []).length ? 1 : 0);
+    let items = groups.slice().sort((a, b) => rank(a) - rank(b)).map(g => ({
+        artist: (g['artist-credit'] || []).map(c => (c.name || '') + (c.joinphrase || '')).join(''),
+        album: g.title || '',
+        url: /^[0-9a-f-]{36}$/.test(g.id) ? 'https://coverartarchive.org/release-group/' + g.id + '/front-1200' : '',
+        id: g.id,
+    }));
+    for (let i = 0; i < 2; i++) {
+        const best = pickBest(items, artist, album, va, onlyVarious);
+        if (!best) return null;
+        const r = await mbGetJson('release?fmt=json&limit=100&release-group=' + best.id);
+        const releases = r && Array.isArray(r.releases) ? r.releases : [];
+        if (releases.some(x => x['cover-art-archive'] && x['cover-art-archive'].front)) return best;
+        items = items.filter(x => x.id !== best.id); // no picture there
+    }
+    return null;
+}
+
 function enabledSources() {
     const sources = [];
     if (props.deezer) sources.push(['Deezer', searchDeezer]);
     if (props.itunes) sources.push(['iTunes', searchItunes]);
     if (props.discogs && discogsToken()) sources.push(['Discogs', searchDiscogs]);
+    if (props.musicbrainz) sources.push(['MusicBrainz', searchMusicBrainz]);
     return sources;
 }
 
+// The first exact match wins. A partial match is used only if no source has an exact one.
+// Returns image URLs in the order to try them.
 // noAlbumArtistTag: %album artist% fell back to the track artist, so the album may be a compilation
 async function findCover(artist, album, noAlbumArtistTag) {
     const va = isVarious(artist);
     album = cleanTitle(album); // search for "Album Name", not "Album Name (2CD Deluxe) CD1"
     const sources = enabledSources();
-    const passes = [[va, false]];
-    if (!va && noAlbumArtistTag) passes.push([true, true]); // 2nd pass: album title only, compilations only
-    for (const [passVa, onlyVarious] of passes) {
+    const passes = [[album, va, false]];
+    if (!va && noAlbumArtistTag) passes.push([album, true, true]); // album title only, compilations only
+    const short = looseTitle(album);
+    if (short !== album) passes.push([short, va, false]);
+    const use = (name, hit, note) => {
+        log(name + ': "' + hit.artist + ' - ' + hit.album + '" for "' + artist + ' - ' + album + '"' + note);
+        return hit.url;
+    };
+    let backup = null;
+    for (const [title, passVa, onlyVarious] of passes) {
+        const shortened = title !== album;
+        if (shortened && backup) break;
         for (const [name, fn] of sources) {
-            const hit = await fn(artist, album, passVa, onlyVarious);
-            if (hit) { log(name + ': "' + hit.artist + ' - ' + hit.album + '" for "' + artist + ' - ' + album + '"'); return hit.url; }
+            const hit = await fn(artist, title, passVa, onlyVarious);
+            if (!hit) continue;
+            if (shortened) return [use(name, hit, ' (closest match)')];
+            if (hit.score >= EXACT_SCORE) return [use(name, hit, '')].concat(backup ? [backup[1].url] : []);
+            backup = backup || [name, hit];
         }
     }
-    return null;
+    return backup ? [use(backup[0], backup[1], ' (closest match)')] : [];
 }
 
 // URL goes into a command line, so only plain https URLs are allowed
@@ -325,10 +440,19 @@ function download(url, key) {
 function fetchToCache(artist, album, key, noAlbumArtistTag) {
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
-        const url = await findCover(artist, album, noAlbumArtistTag);
-        if (!url) { misses[key] = Date.now(); saveMisses(); log('not found: ' + artist + ' - ' + album); return 'miss'; }
+        const errorsBefore = netErrors;
+        const urls = await findCover(artist, album, noAlbumArtistTag);
+        paused.delete(key);
+        if (!urls.length && netErrors > errorsBefore) {
+            log('search incomplete, will try again later: ' + artist + ' - ' + album);
+            paused.set(key, Date.now());
+            return 'offline';
+        }
+        if (!urls.length) { misses[key] = Date.now(); saveMisses(); log('not found: ' + artist + ' - ' + album); return 'miss'; }
         if (misses[key]) { delete misses[key]; saveMisses(); }
-        return (await download(url, key)) ? 'ok' : 'fail'; // network failure is not remembered as a miss
+        for (const url of urls) if (await download(url, key)) return 'ok';
+        paused.set(key, Date.now()); // a network failure is not remembered as a miss
+        return 'fail';
     })();
     inflight.set(key, p);
     p.then(() => inflight.delete(key), () => inflight.delete(key));
@@ -418,7 +542,7 @@ async function show(h, forceWeb) {
     }
 
     // 3. web
-    if (!forceWeb && isRecentMiss(key)) { setImage(null, 'No cover'); return; }
+    if (!forceWeb && (isRecentMiss(key) || isPaused(key))) { setImage(null, 'No cover'); return; }
     if (enabledSources().length) setImage(null, 'Searching web\u2026');
     else { setImage(null, 'No cover (web sources off)'); return; }
 
@@ -427,6 +551,7 @@ async function show(h, forceWeb) {
     if (my !== gen) return;
 
     if (result === 'miss') { setImage(null, 'No cover found'); return; }
+    if (result === 'offline') { setImage(null, 'Search failed'); return; }
     if (result === 'fail') { setImage(null, 'Download failed'); return; }
 
     const img = await loadImage(cached);
@@ -482,6 +607,8 @@ function on_mouse_rbtn_up(x, y) {
     s.CheckMenuItem(11, props.itunes);
     s.AppendMenuItem(discogsToken() ? MF_STRING : MF_GRAYED, 12, discogsToken() ? 'Discogs' : 'Discogs (set token first)');
     s.CheckMenuItem(12, props.discogs && !!discogsToken());
+    s.AppendMenuItem(MF_STRING, 14, 'MusicBrainz');
+    s.CheckMenuItem(14, props.musicbrainz);
     s.AppendMenuSeparator();
     s.AppendMenuItem(MF_STRING, 13, 'Set Discogs token\u2026');
     s.AppendTo(m, MF_STRING, 'Web sources');
@@ -500,6 +627,10 @@ function on_mouse_rbtn_up(x, y) {
         case 10: setProp('deezer', !props.deezer); break;
         case 11: setProp('itunes', !props.itunes); break;
         case 12: setProp('discogs', !props.discogs); break;
+        case 14:
+            setProp('musicbrainz', !props.musicbrainz);
+            if (props.musicbrainz) { misses = {}; saveMisses(); curId = ''; refresh(); } // retry albums not found before
+            break;
         case 13: {
             let t = null;
             try {
@@ -514,7 +645,7 @@ function on_mouse_rbtn_up(x, y) {
             break;
         }
         case 20: try { shell.Run('explorer.exe "' + CACHE_DIR + '"', 1, false); } catch (e) { log(e.message); } break;
-        case 21: misses = {}; saveMisses(); curId = ''; refresh(); break;
+        case 21: misses = {}; paused.clear(); saveMisses(); curId = ''; refresh(); break;
         case 30: window.ShowProperties(); break;
     }
     return true;

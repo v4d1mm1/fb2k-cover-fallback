@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5
+
+- Added MusicBrainz / Cover Art Archive as an optional fourth web source. No key needed. It is off by default because it is slow and often busy: turn it on under *Web sources*
+- More text is removed from album titles before searching: catalogue numbers, years and formats in brackets (`Album (ABCD 121) (1997) [FLAC]`), disc names (`Album CD1 - Disc Name`) and release-style names (`Album-(ABC05CD)-1997-GROUP`)
+- Soundtracks are also searched by their short title
+- Spacing no longer matters: `Album Name` matches `AlbumName`
+- Fixed: titles were cut when an edition or disc word was only part of another word, for example `Album - Monologues`
+- Fixed: a partial match, such as an artist with a longer name, could win over an exact match from another source. It is now used only when no source has an exact match
+- Fixed: an album was remembered as not found when a source was busy or offline. It is now searched again after 10 minutes
+- If the best cover can't be downloaded, the next match is tried
+- Albums that earlier versions didn't find are searched again
+
 ## 1.4
 
 - Fixed: loading the script as a file in JSplitter failed with *invalid range in character class*. The file is now pure ASCII, so it loads the same whether it is pasted or loaded as a file

@@ -4,16 +4,19 @@ An album art panel script for [foobar2000](https://www.foobar2000.org/) that sho
 
 1. **Local art**: embedded art, or image files in the album folder, using your own *Preferences → Display → Album art → Front cover* settings
 2. **Cache**: covers this panel downloaded before
-3. **Web**: Deezer → iTunes → Discogs (optional)
+3. **Web**: Deezer → iTunes → Discogs (optional) → MusicBrainz (optional)
 
 Downloaded covers can also be saved to the album folder as `cover.jpg`. foobar2000 then treats them as local art from then on, and so does every other player.
 
 ## Features
 
-- No API keys needed for Deezer and iTunes (Discogs needs a free personal token)
-- Large covers: 1000 px (Deezer), 1200 px (iTunes), ~600 px (Discogs)
+- No API keys needed for Deezer, iTunes and MusicBrainz (Discogs needs a free personal token)
+- Large covers: 1000 px (Deezer), 1200 px (iTunes), ~600 px (Discogs), up to 1200 px (MusicBrainz)
 - Matching that tolerates common tag variations:
   - ignores edition and disc text, so `Album Name (2CD Deluxe) CD1` → `Album Name`
+  - ignores catalogue numbers, years and formats, so `Album Name (ABCD 121) (1997) [FLAC]` → `Album Name`
+  - keeps text that tells albums apart, such as `(Part 2)` or `(Live 1995)`
+  - uses a partial match only when no source has an exact one
   - handles `- Disc 1`, `[CD2]`, `(Диск 1)`, `- Single`, `- EP`, a leading "The", and diacritics
   - compilations (Various Artists) are matched by album title, even if the *Album Artist* tag has the value twice
   - tracks without an *Album Artist* tag get a second, compilation-only search
@@ -45,7 +48,7 @@ Right-click the panel:
 |---|---|
 | Search web again for this album | Ignores the cache and the not-found list for the current album |
 | Save downloaded covers to album folder (cover.jpg) | Off by default. Never overwrites an existing `cover.jpg` |
-| Web sources → Deezer / iTunes / Discogs | Turn sources on or off. They are searched in this order |
+| Web sources → Deezer / iTunes / Discogs / MusicBrainz | Turn sources on or off. They are searched in this order |
 | Web sources → Set Discogs token… | See below |
 | Open cache folder | Opens `<foobar2000 profile>\web_cover_cache\` |
 | Forget 'not found' albums | Searches all previously missed albums again |
@@ -62,6 +65,10 @@ Discogs has the widest catalogue (budget compilations, regional releases, rariti
 
 The token is stored in the panel properties and hidden in console messages.
 
+### MusicBrainz
+
+MusicBrainz with the Cover Art Archive has many albums that Deezer and iTunes don't, and needs no key. It is off by default because its servers are slow and often busy. Turn it on with right-click → **Web sources → MusicBrainz**.
+
 ### iTunes store country
 
 If most of your music is from one region, set *WCF.iTunes store country* in Panel properties (e.g. `RU`, `KZ`, `DE`). Each store has a different catalogue.
@@ -70,7 +77,8 @@ If most of your music is from one region, set *WCF.iTunes store country* in Pane
 
 Open **View → Console**. Every line from this script starts with `[WebCover]`:
 
-- `Deezer: "Artist - Album" for "Artist - Album"`: found, shows which result was used
+- `Deezer: "Artist - Album" for "Artist - Album"`: found, shows which result was used. *(closest match)* at the end means that only part of the name matched
+- `search incomplete, will try again`: a source was busy or offline, so the album is searched again after 10 minutes
 - `not found: Artist - Album`: no source had a match. Check the tags
 - `HTTP 401 …discogs…`: the Discogs token is wrong or was revoked
 - `download failed` / `cannot start curl`: check that `curl.exe` runs from a command prompt
