@@ -14,14 +14,14 @@
  *
  * Downloaded covers go to <profile>\web_cover_cache\. Optionally (right-click menu)
  * they are also copied to the album folder as cover.jpg, so every foobar2000 panel
- * sees them as local art from then on.
+ * sees them as local art from then on. Folders with several albums are skipped.
  *
  * Requirements: Windows 10 1803+ (uses the built-in curl.exe for image downloads).
  * Right-click: panel menu. Shift + right-click: the host's default menu.
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.7' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.8' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -39,7 +39,7 @@ for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.7';
+const UA = 'foobar2000-WebCoverFallback/1.8';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
 const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
@@ -713,14 +713,52 @@ async function loadImage(path) {
     } catch (e) { return null; }
 }
 
+// foobar2000 shows a cover.jpg for every track in its folder, so it is saved only if the folder holds a single album.
+// If in doubt it is not saved: the panel shows the cover from the cache anyway.
+const oneAlbum = new Map(); // folder -> true or false, until foobar2000 is closed
+
+function isOneAlbumFolder(h, dir) {
+    if (oneAlbum.has(dir)) return oneAlbum.get(dir);
+    const start = Date.now();
+    const tracks = fb.IsMetadbInMediaLibrary(h) &&
+        fb.GetQueryItems(fb.GetLibraryItems(), '"$directory_path(%path%)" IS "' + dir + '"');
+    const titles = tracks ? fb.TitleFormat('[%album%]').EvalWithMetadbs(tracks) : [];
+    if (!titles.length) { // not remembered, the library may still be loading
+        log('cover.jpg not saved, the folder is not in the media library: ' + dir);
+        return false;
+    }
+    const artists = fb.TitleFormat('[%album artist%]').EvalWithMetadbs(tracks);
+    const albums = new Set();
+    let tagged = 0;
+    titles.forEach((title, i) => {
+        if (!title) return;
+        const s = shortTitle(title, uniqueArtists(artists[i])); // CD1 and CD2 are one album, a single is not
+        albums.add((norm(s.text) || title) + (s.small ? '\u0001single' : ''));
+        tagged++;
+    });
+    // Some tracks without an album tag are fine, often it is the whole CD in one file
+    const ok = albums.size === 1 && tagged * 2 > titles.length;
+    oneAlbum.set(dir, ok);
+    log((ok ? 'one album in the folder: '
+        : albums.size > 1 ? 'cover.jpg not saved, the folder holds ' + albums.size + ' albums: '
+        : 'cover.jpg not saved, too many tracks without an album tag: ') +
+        dir + ' (' + titles.length + ' tracks, checked in ' + (Date.now() - start) + ' ms)');
+    return ok;
+}
+
 function maybeSaveToFolder(h, file) {
     if (!props.saveToFolder) return;
-    try {
-        if (!/^file:\/\//i.test(h.RawPath)) return; // skip streams, archives etc.
-        const dir = fso.GetParentFolderName(h.Path);
-        const dest = dir + '\\cover.jpg';
-        if (fso.FolderExists(dir) && !fso.FileExists(dest)) { fso.CopyFile(file, dest, false); log('saved ' + dest); }
-    } catch (e) { log('could not save to album folder: ' + e.message); }
+    setTimeout(() => { // the cover comes on screen first, the check can take a moment
+        try {
+            if (!/^file:\/\//i.test(h.RawPath)) return; // skip streams, archives etc.
+            const dir = fso.GetParentFolderName(h.Path);
+            const dest = dir + '\\cover.jpg';
+            if (!fso.FolderExists(dir) || fso.FileExists(dest) || !fso.FileExists(file)) return;
+            if (!isOneAlbumFolder(h, dir)) return;
+            fso.CopyFile(file, dest, false);
+            log('saved ' + dest);
+        } catch (e) { log('could not save to album folder: ' + e.message); }
+    }, 200);
 }
 
 function setImage(img, msg) {

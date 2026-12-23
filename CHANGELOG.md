@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8
+
+- *Save downloaded covers to album folder* now skips folders that hold several albums. Before, the first cover saved there appeared for every album in the folder
+- It also skips folders that aren't in the media library, or where at least half of the tracks have no album tag
+- Skipped covers still appear in the panel. The console says why a cover wasn't saved
+
+A wrong `cover.jpg` that an earlier version saved stays there until you delete it.
+
 ## 1.7
 
 - A barcode in the album title is looked up first, on iTunes and then on Discogs: `Title 1993-012345678905 Compilation`, `Title [Label, 0123 4 56789 0 5]`. A barcode belongs to one release, so this also tells releases with the same title apart. If nobody knows the barcode, the title is searched without it

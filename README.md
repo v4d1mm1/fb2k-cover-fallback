@@ -6,7 +6,7 @@ An album art panel script for [foobar2000](https://www.foobar2000.org/) that sho
 2. **Cache**: covers this panel downloaded before
 3. **Web**: iTunes → Deezer → Discogs (optional) → MusicBrainz (optional)
 
-Downloaded covers can also be saved to the album folder as `cover.jpg`. foobar2000 then treats them as local art from then on, and so does every other player.
+Downloaded covers can also be saved to the album folder as `cover.jpg`, if the folder holds a single album. foobar2000 then treats them as local art from then on, and so does every other player.
 
 ## Features
 
@@ -52,7 +52,7 @@ Right-click the panel:
 | Menu item | What it does |
 |---|---|
 | Search web again for this album | Ignores the cache and the not-found list for the current album |
-| Save downloaded covers to album folder (cover.jpg) | Off by default. Never overwrites an existing `cover.jpg` |
+| Save downloaded covers to album folder (cover.jpg) | Off by default. Never overwrites an existing `cover.jpg`, and skips folders with several albums. See below |
 | Web sources → iTunes / Deezer / Discogs / MusicBrainz | Turn sources on or off. They are searched in this order |
 | Web sources → Set Discogs token… | See below |
 | Open cache folder | Opens `<foobar2000 profile>\web_cover_cache\` |
@@ -60,6 +60,16 @@ Right-click the panel:
 | Panel properties… | All settings, including the iTunes store country and the retry interval |
 
 **Shift + right-click** opens the host's own menu.
+
+### Saving covers to the album folder
+
+foobar2000 shows a `cover.jpg` for every track in its folder. So before saving one, the script looks up the folder in your media library. It saves the cover only if:
+
+- the folder is in the media library
+- it holds a single album. `Album Name CD1` and `Album Name CD2` count as one album, `Album Name` and `Album Name (Single)` as two
+- more than half of its tracks have an album tag. The others are ignored
+
+If a cover isn't saved, the panel still shows it from its own cache.
 
 ### Discogs
 
@@ -96,6 +106,7 @@ Open **View → Console**. Every line from this script starts with `[WebCover]`:
 - `not found: Artist - Album`: no source had a match. Check the tags
 - `HTTP 401 …discogs…`: the Discogs token is wrong or was revoked
 - `download failed` / `cannot start curl`: check that `curl.exe` runs from a command prompt
+- `cover.jpg not saved, …`: the folder holds several albums, has too many tracks without an album tag, or isn't in the media library. The panel shows the cover anyway
 - `cannot delete …`: the old cover is in use, so it can't be replaced. Close foobar2000 and delete the file named in that line
 
 If an album is not found, look at the exact artist and album in the `not found` line. Extra text in the tag is the usual cause.
@@ -105,7 +116,7 @@ If an album is not found, look at the exact artist and album in the `not found` 
 - Local art is requested with `utils.GetAlbumArtAsyncV2`, so it follows foobar2000's own embedded-vs-external preferences.
 - Web searches use `Msxml2.ServerXMLHTTP.6.0` asynchronously.
 - Images are downloaded by `curl.exe` into the cache folder under ASCII-only file names (a hash of artist + album), so non-Latin paths are never passed on a command line. Image URLs are checked against a strict pattern before use.
-- The optional copy to the album folder uses `Scripting.FileSystemObject`, which handles Unicode paths.
+- The optional copy to the album folder uses `Scripting.FileSystemObject`, which handles Unicode paths. Before that, one search in the media library checks what the folder holds. This is done once per folder until foobar2000 is closed, and only if the option is on.
 
 ## License
 
