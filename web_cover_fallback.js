@@ -21,7 +21,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.8' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.9' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -39,7 +39,7 @@ for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.8';
+const UA = 'foobar2000-WebCoverFallback/1.9';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
 const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
@@ -802,7 +802,7 @@ async function show(h, forceWeb) {
         if (local) { setImage(local, ''); return; }
     }
 
-    const artist = uniqueArtists(tf('[%album artist%]', h));
+    const artist = uniqueArtists(tf('[%album artist%]', h) || tf('[%artist%]', h)); // the album artist tag can hold only a space
     const album = tf('[%album%]', h);
     if (!album) { setImage(null, 'No cover'); return; }
     const key = cacheKey(artist, album);

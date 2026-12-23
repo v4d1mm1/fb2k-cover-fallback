@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9
+
+- Fixed: if the *Album Artist* tag held only a space, the script searched without any artist and found nothing. It now uses the track's artist
+
+Affected albums are searched right away, even if they were saved as not found.
+
 ## 1.8
 
 - *Save downloaded covers to album folder* now skips folders that hold several albums. Before, the first cover saved there appeared for every album in the folder
