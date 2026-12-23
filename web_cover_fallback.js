@@ -6,7 +6,7 @@
  *   1. Local art the normal foobar2000 way (embedded / folder files, per
  *      Preferences > Display > Album art > Front cover)
  *   2. This panel's own cache (covers it downloaded earlier)
- *   3. Web: Deezer, iTunes, Discogs, then MusicBrainz / Cover Art Archive
+ *   3. Web: iTunes, Deezer, Discogs, then MusicBrainz / Cover Art Archive
  *      (off by default: slow, and often busy).
  *      Only Discogs needs a key, a free personal access token: discogs.com >
  *      Settings > Developers > Generate new token, then right-click the panel >
@@ -21,7 +21,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.5' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.6' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -39,12 +39,13 @@ for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.5';
+const UA = 'foobar2000-WebCoverFallback/1.6';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
 const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
 const EXACT_SCORE = 4; // see score(): artist and album both match
 const MIN_SCORE = 3;   // one of them matches, the other is contained. Used only if no source has an exact match
+const BIG_RELEASE = 10; // tracks. A single or an EP is smaller
 const MATCH_RULES = 5; // raise when matching or sources change: old "not found" entries are then dropped
 const DT_FLAGS = 0x00000001 | 0x00000004 | 0x00000020 | 0x00008000; // CENTER | VCENTER | SINGLELINE | END_ELLIPSIS
 const MF_STRING = 0, MF_GRAYED = 1;
@@ -109,8 +110,10 @@ function fnv(str, seed) {
 
 // ASCII-only file name, so curl and cmd never see non-Latin characters
 // Uses the cleaned title, so CD1 and CD2 of the same album share one download
+// A single gets its own name, so it never shares a cover with the album of the same name
 function cacheKey(artist, album) {
-    const s = (artist + '\u0001' + cleanTitle(album)).toLowerCase().trim();
+    const mark = shortTitle(album, artist).small ? '\u0001single' : '';
+    const s = (artist + '\u0001' + cleanTitle(album) + mark).toLowerCase().trim();
     return fnv(s, 0x811c9dc5) + fnv(s, 0x01234567);
 }
 function cachePath(key) { return CACHE_DIR + '\\' + key + '.jpg'; }
@@ -122,7 +125,10 @@ const EDITION_WORDS = 'editions?|remaster\\w*|deluxe|versions?|bonus|expanded|an
 const RE_JUNK_WORD = new RegExp('\\b(' + EDITION_WORDS + '|\\d*\\s*cds?|cd\\s*\\d+|dis[ck]\\s*\\d+|flac|mp3|lossless|\\d+\\s*kbps)\\b|^\\s*(\\d+\\s*)?' + RU_DISC + '\\s*\\d', 'i');
 // ...but these tell albums apart, so they stay: "(Part 2)", "(Live 1995)"
 const RE_KEEP_WORD = /\b(vol|volume|part|pt|live|series|chapter|session|sessions|book|act|no)\b/i;
-const RE_DASH_EDITION = /\s+-\s+([^-]*\b(edition|remaster\w*|version|reissue|deluxe|expanded)(\s+\d{4})?|mono|stereo)\s*$/i;
+// " - 2011 Remaster", " - Deluxe Edition". Only edition words may follow the dash: "Artist - Title Deluxe Edition" keeps its title
+const EDITION = "(?:special|limited|ltd\\.?|deluxe|expanded|extended|collector'?s|anniversary|\\d+(?:st|nd|rd|th)|(?:19|20)\\d\\d|\\d+ years?|remaster(?:ed)?|digital(?:ly)?|bonus|tracks?|original|super|ultimate|definitive|japan(?:ese)?|european?|uk|us|gold|platinum|silver|exclusive|and|&|the)";
+const EDITION_END = '(?:edition|version|re-?issue|remaster(?:ed)?)';
+const RE_DASH_EDITION = new RegExp('\\s+-\\s+(?:' + EDITION + '\\s+)*(?:' + EDITION_END + '|deluxe|expanded|mono|stereo)(?:\\s+\\d{4})?\\s*$', 'i');
 // trailing "CD1", "- Disc 2", ", CD 1", "CD2 - Name of the disc", "Disc 2" in Russian. Whole words only.
 const RE_DISC_TAIL = new RegExp('[\\s\\-,:]+(cd|dis[ck]|' + RU_DISC + ')\\s*\\d+(\\s*[-:]\\s.*)?\\s*$', 'i');
 
@@ -168,13 +174,38 @@ function looseTitle(s) {
     return t || s;
 }
 
-function norm(s) {
-    return cleanTitle(s).toLowerCase()
+// German letters can be written with two: "Traume" and "Traeume" both match "Tr\u00e4ume"
+const TWO_LETTERS = { '\u00e4': 'ae', '\u00f6': 'oe', '\u00fc': 'ue' };
+function spellOut(s) { return s.normalize('NFC').toLowerCase().replace(/[\u00e4\u00f6\u00fc]/g, c => TWO_LETTERS[c]); }
+
+function norm(s) { return simplify(cleanTitle(s)); }
+
+// "Vol. 3", "Volume Three" and "Vol III" count as "3", and "Pt. 2" and "Part II" as "part 2"
+const COUNT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const COUNTED = '\\b(volume|vol|part|pt)(?=[\\s.:#\\d])[\\s.:#]*(\\d+|[ivxl]+|' + COUNT.join('|') + ')\\b';
+const RE_COUNTED = new RegExp(COUNTED, 'gi'), RE_COUNTED_TEXT = new RegExp('[\\s\\-,:(\\[]*' + COUNTED + '[)\\]]?', 'gi');
+function toNumber(text) {
+    const n = text.toLowerCase(), VALUE = { i: 1, v: 5, x: 10, l: 50 };
+    if (/^\d/.test(n)) return +n;
+    if (COUNT.includes(n)) return COUNT.indexOf(n) + 1;
+    if (!/^(xl|l?x{0,3})(ix|iv|v?i{0,3})$/.test(n)) return 0; // not a Roman number
+    return n.split('').reduce((sum, c, i) => sum + (VALUE[c] < VALUE[n[i + 1]] ? -VALUE[c] : VALUE[c]), 0);
+}
+function sameNumbers(s) {
+    return s.replace(RE_COUNTED, (m, word, n, at) => {
+        if (!toNumber(n)) return m;
+        return (/^p/.test(word) ? 'part ' : /\d\s*$/.test(s.slice(0, at)) ? 'vol ' : '') + toNumber(n); // "Album 2 Vol. 3" is not "Album 23"
+    });
+}
+
+function simplify(s) {
+    return sameNumbers(s.toLowerCase()
+        .replace(/\u00e6/g, 'ae')
         .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
         .replace(/&/g, ' and ')
         .replace(/^the\s+/, '')
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
+        .trim());
 }
 
 // The last two are Russian for "various artists" and "compilation".
@@ -207,6 +238,72 @@ function contains(a, b) { return !!a && !!b && ((' ' + a + ' ').includes(' ' + b
 // Numbers other than years. "Album 2" must not match "Album"
 function numbers(s) { return (s.match(/\d+/g) || []).filter(n => !/^(19|20)\d\d$/.test(n)).join(' '); }
 
+// ---------- release words ----------
+// Words that describe the release and not the music. A bracket with nothing else in it is dropped: "(CD Single)", "[Vinyl, 12"]", "(German CDM)"
+const INCH = '(?:\\d+ ?x ?)?(?:7|10|12) ?(?:"|\'\'|\\u201d|\\u2033|-?inch)';
+const RE_RELEASE_WORDS = new RegExp('^(?:[\\s,;/+&-]*(?:' + INCH + '|(?:\\d+ ?x? ?)?(?:cds?|lps?|eps?|dvds?|vinyls?)(?![a-z\\d])|(?:e\\.p\\.?|cd[smr5]"?|cdep|mcd|vls|maxi|singles?|web|digital|download|promo|retail|digipak|album|mixed|unmixed|exclusive|comp|compilation|uk|usa?|eu|europe(?:an)?|germany?|japan(?:ese)?|french|france|dutch|australian?|import|limited|ltd\\.?|edition|version|release|the)(?![a-z\\d])))+[\\s,]*$', 'i');
+// The same without a bracket: "Title Vinyl", "Title CDM", "Title - Promo CD", 'Title 12" EP'
+const RE_RELEASE_TAIL = new RegExp('(?:\\s*[-,]\\s*|\\s+)(?:(?:(?:uk|us|cd|web|digital|promo|maxi)[ -])*single|(?:(?:uk|us|cd|maxi)[ -])*promo(?: cd)?|maxi(?: cd)?|retail(?: cd)?|cd[smr5]|cdep|mcd|vls|ep|e\\.p\\.?|vinyl|' + INCH + ')$', 'i');
+const RE_WEB_TAIL = /(\s+|\s*-\s*)WEB$|-\s*web$/;
+// These mean a single or an EP. "Title Vinyl" is one too: a 12" single, in practice
+const RE_SMALL = /\b(single|ep|cd[sm5]|cdep|mcd|vls|maxi)\b|\be\.p\b|(^|[^\dx])(7|10|12) ?("|''|\u201d|\u2033|-?inch)|[\s-]vinyl\s*$/i;
+// "Disc Two", "(CD 2 of 2)", "CD1 Name of the disc", "Bonus CD". "CD2 Mixed by Someone" stays: that name tells compilations apart
+const RE_DISC_ANY = /[\s\-,:;.|\/(\[]+((cd|dis[ck]|dvd)\s*[-#]?\s*(\d+(?!\/\d\d)|one|two|three|four|i{1,3}|iv|[ab])|((us|uk|eu)\s+)?bonus[ -]*(cd|dis[ck]|dvd))\b(?!.*\b(mixed|compiled)\b.*\bby\b).*$/i;
+const RE_VA_FIRST = /^\W*(VA|Va|va|V\.A\.?|[Vv]arious([ _][Aa]rtists?)?)\s*[-_:\u2013](\s+|(?![a-z]))(?=\S)/; // not the French "Va-t-il"
+const RE_CATALOG_TAIL = /(\s*[-|]\s*|\s+)(?!VOL|PART|DISC)[A-Z]{3,}\d{2,}[A-Z]{0,4}$/;
+const RE_EDITION_TAIL = new RegExp('(?:\\s*[:.,-]\\s*(?!\\d)|\\s+)(?!(?:and|&)\\s)(?:' + EDITION + '\\s+)+' + EDITION_END + '\\W*$', 'i');
+
+// Takes everything off a title that only describes the release: "VA - Title", "Artist - Title", "Title (single)", "Title Vinyl", "Title Disc Two".
+// small: it says single or EP, so the album of the same name is not a match. va: it says compilation.
+function shortTitle(title, artist) {
+    let t = cleanTitle(title), va = false, prev;
+    const cut = (re, ok) => {
+        const m = t.match(re), rest = m && t.replace(re, '').replace(/[\s\-:,|]+$/, '');
+        if (rest && !/^(the|an?|cd)$/i.test(rest) && (!ok || ok(m[1] || '', rest, m[0]))) t = rest;
+    };
+    do {
+        prev = t;
+        cut(/ at discogs$/i);
+        t = t.replace(RE_VA_FIRST, () => { va = true; return ''; });
+        const m = t.match(/^(.+?)(?:\s+[-\u2013]|:)\s+(\S.*)$/);
+        if (m && artist && same(norm(m[1]), norm(artist))) t = m[2];
+        cut(RE_DISC_ANY, (x, rest, all) => !/^(19|20)\d\d$/.test(rest) && !(isVarious(artist) && /\d\s+[a-z]{3}/i.test(all))); // not "1991 CD1 Album Name"
+        cut(/\s*[(\[{]([^()\[\]{}]*)[)\]}]\s*$/, inner => RE_RELEASE_WORDS.test(inner));
+        cut(/\s*[(\[]([^()\[\]]*)$/, inner => RE_RELEASE_WORDS.test(inner) || isJunk(inner) || /^[A-Z]{2,}\d*$/.test(inner)); // cut off by an old tag format
+        cut(RE_RELEASE_TAIL);
+        cut(RE_WEB_TAIL);
+        cut(RE_CATALOG_TAIL, (sep, rest) => /[a-z]/.test(rest) && !same(norm(rest), norm(artist)));
+        cut(RE_EDITION_TAIL, (x, rest) => !/\b(the|an?|of|and|for|with|from|in|on)$/i.test(rest));
+        t = cleanTitle(t);
+    } while (t !== prev);
+    return { title, text: t, small: RE_SMALL.test(title) && !RE_SMALL.test(t), va };
+}
+
+function isShortened(s) { return s.small || s.text !== cleanTitle(s.title); }
+
+const RE_ARTISTS = /\s*[,;+\/]\s*|\s+(?:&|and|vs\.?|feat\.?|ft\.?|featuring|pres\.?|presents|with|x)\s+/i; // between two artists
+const RE_GUEST = /\s*[,;\/]\s*|\s+(?:vs\.?|feat\.?|ft\.?|featuring|pres\.?|presents|with)\s+/i; // keeps "Artist A & Artist B" together
+const firstArtist = a => a.split(RE_ARTISTS)[0];
+
+// The label's catalogue number: "Album Name (ABCD 012)", "Album Name-ABCD012 Vinyl"
+const RE_NUMBER_BRACKET = /[(\[]\s*((?=[^)\]]*[A-Z]{2})(?=[^)\]]*\d\d)[A-Z\d][A-Z\d .-]{3,15})\s*(?:[)\]]|$)/;
+const RE_NUMBER_BARE = /(?:[-|]\s*|\s)((?!VOL|PART|DISC)[A-Z]{3,}\d{2,}[A-Z]{0,4})(?![A-Za-z\d])/;
+function catalogNumber(title) {
+    const m = title.match(RE_NUMBER_BRACKET) || title.match(RE_NUMBER_BARE), n = m ? m[1].trim() : '';
+    return /^(cd|dvd|disc|disk|vol|part|pt|mp3|vbr|cbr)[ .-]?\d+$/i.test(n) ? '' : n;
+}
+
+// score() for a title that shortTitle() changed. A single or an EP never takes a full album (big)
+function scoreShort(want, artist, it, va) {
+    const sameFull = same(simplify(want.title), simplify(it.album));
+    if (want.small && it.big && !sameFull) return 0;
+    const got = sameFull ? want.text : shortTitle(it.album, it.artist).text;
+    const s = score(artist, want.text, it.artist, got, va);
+    if (s) return s + (sameFull && s >= EXACT_SCORE ? 1 : 0);
+    const first = !va && (same(norm(firstArtist(artist)), norm(it.artist)) || same(norm(artist), norm(firstArtist(it.artist))));
+    return first && same(norm(want.text), norm(got)) ? MIN_SCORE : 0;
+}
+
 // 0 = reject. Album and artist each give 2 if they match, 1 if one contains the other.
 function score(wantArtist, wantAlbum, gotArtist, gotAlbum, va) {
     const b1 = norm(wantAlbum), b2 = norm(gotAlbum);
@@ -224,12 +321,15 @@ function score(wantArtist, wantAlbum, gotArtist, gotAlbum, va) {
 
 // Best result with its score, or null.
 // onlyVarious: accept only compilations (used when the track has no Album Artist tag)
-function pickBest(items, artist, album, va, onlyVarious) {
+// want: result of shortTitle(), if it changed the title
+function pickBest(items, artist, album, va, onlyVarious, want) {
     let best = null, bestScore = 0;
     for (const it of items) {
         if (!it.url) continue;
         if (onlyVarious && !isVarious(it.artist)) continue;
-        const s = score(artist, album, it.artist, it.album, va);
+        const rate = f => want ? scoreShort(Object.assign({}, want, { title: f(want.title), text: f(want.text) }), f(artist), Object.assign({}, it, { artist: f(it.artist), album: f(it.album) }), va)
+            : score(f(artist), f(album), f(it.artist), f(it.album), va);
+        const s = Math.max(rate(x => x), rate(spellOut));
         if (s > bestScore) { best = it; bestScore = s; }
     }
     return bestScore >= MIN_SCORE ? Object.assign({ score: bestScore }, best) : null;
@@ -281,7 +381,16 @@ async function httpGetJson(url) {
     }
 }
 
-async function searchDeezer(artist, album, va, onlyVarious) {
+// Many compilations have the same title. If only the track's artist is known (onlyVarious), that artist must be on the compilation.
+// trackArtists: gets the artist names from its track list
+async function ifOnRelease(hit, artist, onlyVarious, trackArtists) {
+    if (!hit || !onlyVarious || (' ' + norm(hit.album) + ' ').includes(' ' + norm(artist) + ' ')) return hit; // the series name as the artist
+    const names = (await trackArtists(Number(hit.id))).filter(Boolean).map(norm);
+    const mine = [artist].concat(artist.split(RE_GUEST), artist.split(RE_ARTISTS)).map(norm);
+    return mine.some(a => names.some(n => same(a, n) || contains(a, n))) ? hit : null;
+}
+
+async function searchDeezer(artist, album, va, onlyVarious, want) {
     const q = s => s.replace(/"/g, '');
     const queries = va
         ? ['album:"' + q(album) + '"', album]
@@ -294,45 +403,121 @@ async function searchDeezer(artist, album, va, onlyVarious) {
             artist: (x.artist && x.artist.name) || '',
             album: x.title || '',
             url: x.cover_xl || x.cover_big || '',
-        })), artist, album, va, onlyVarious);
-        if (best && best.score >= EXACT_SCORE) return best;
+            big: x.nb_tracks >= BIG_RELEASE,
+            id: x.id,
+        })), artist, album, va, onlyVarious, want);
+        if (best && best.score >= EXACT_SCORE) return ifOnRelease(best, artist, onlyVarious, deezerArtists);
         backup = backup || best;
     }
-    return backup;
+    return ifOnRelease(backup, artist, onlyVarious, deezerArtists);
 }
 
-async function searchItunes(artist, album, va, onlyVarious) {
-    const country = (props.itunesCountry || 'US').toString().trim().slice(0, 2) || 'US';
+async function deezerArtists(id) {
+    const j = await httpGetJson('https://api.deezer.com/album/' + id + '/tracks?limit=200');
+    return (j && j.data || []).map(t => t.artist && t.artist.name);
+}
+
+function itunesCountry() { return encodeURIComponent((props.itunesCountry || 'US').toString().trim().slice(0, 2) || 'US'); }
+
+async function searchItunes(artist, album, va, onlyVarious, want) {
     const term = va ? album : artist + ' ' + album;
     const j = await httpGetJson('https://itunes.apple.com/search?media=music&entity=album&limit=50&country=' +
-        encodeURIComponent(country) + '&term=' + encodeURIComponent(term));
+        itunesCountry() + '&term=' + encodeURIComponent(term));
     const data = j && Array.isArray(j.results) ? j.results : [];
-    return pickBest(data.map(x => ({
+    return ifOnRelease(pickBest(data.map(x => ({
         artist: x.artistName || '',
         album: x.collectionName || '',
         url: (x.artworkUrl100 || '').replace(/\/\d+x\d+bb\.(jpg|png)$/i, '/1200x1200bb.jpg'),
-    })), artist, album, va, onlyVarious);
+        big: x.trackCount >= BIG_RELEASE,
+        id: x.collectionId,
+    })), artist, album, va, onlyVarious, want), artist, onlyVarious, itunesArtists);
+}
+
+async function itunesArtists(id) {
+    const j = await httpGetJson('https://itunes.apple.com/lookup?entity=song&limit=200&country=' + itunesCountry() + '&id=' + id);
+    return (j && j.results || []).map(t => t.artistName);
 }
 
 function discogsToken() { return (props.discogsToken || '').toString().trim(); }
 
-async function searchDiscogs(artist, album, va, onlyVarious) {
+async function discogsItems(query) {
     const token = discogsToken();
-    if (!token) return null;
-    let url = 'https://api.discogs.com/database/search?type=release&per_page=25&release_title=' +
-        encodeURIComponent(album) + '&token=' + encodeURIComponent(token);
-    if (!va) url += '&artist=' + encodeURIComponent(artist);
-    const j = await httpGetJson(url);
+    if (!token) return [];
+    const j = await httpGetJson('https://api.discogs.com/database/search?type=release&' + query + '&token=' + encodeURIComponent(token));
     const data = j && Array.isArray(j.results) ? j.results : [];
-    return pickBest(data.map(x => {
+    return data.map(x => {
         const t = x.title || '', i = t.indexOf(' - '); // Discogs titles are "Artist - Album"
+        const is = re => (x.format || []).some(f => re.test(f));
+        const kind = is(/^(ep|single|maxi-single)$/i) ? 'small' : is(/^(album|lp|compilation)$/i) ? 'big' : '';
         const img = x.cover_image || '';
         return {
             artist: i > 0 ? t.slice(0, i).replace(/\*/g, '').replace(/\s*\(\d+\)/g, '') : '', // "Band Name (2)" -> "Band Name"
             album: i > 0 ? t.slice(i + 3) : t,
-            url: /\.(jpe?g|png)$/i.test(img) ? img : '', // skips the spacer.gif placeholder
+            url: /\.(jpe?g|png)$/i.test(img) && !is(/^(betacam|u-?matic)/i) ? img : '', // skips the spacer.gif placeholder and promo video tapes
+            kind, big: kind !== 'small', numbers: x.catno || '', id: x.id,
+            promo: is(/^(promo|test pressing|white label|unofficial release)$/i),
         };
-    }), artist, album, va, onlyVarious);
+    });
+}
+
+async function searchDiscogs(artist, album, va, onlyVarious, want) {
+    const items = await discogsItems('per_page=' + (want && want.small ? 100 : 25) + '&release_title=' + encodeURIComponent(album) +
+        (va ? '' : '&artist=' + encodeURIComponent(artist)));
+    return ifOnRelease(pickDiscogs(items, artist, album, va, onlyVarious, want), artist, onlyVarious, discogsArtists);
+}
+
+// The artist field of Discogs misses "Artist A & Artist B" and names spelled differently on the release, and "Volume 1" misses "Volume One".
+// So this searches all its text, with the plain number and without it. The names are compared as strictly as before
+async function searchDiscogsText(artist, album, va, onlyVarious, want) {
+    const text = f => album.replace(RE_COUNTED_TEXT, (m, word, n) => toNumber(n) ? ' ' + f(toNumber(n)) + ' ' : m).replace(/\s+/g, ' ').trim() || album;
+    let series = null;
+    for (const t of new Set(va ? [text(n => n), text(n => '')] : [text(n => '')])) {
+        const items = await discogsItems('per_page=100&q=' + encodeURIComponent((va ? '' : artist + ' ') + t));
+        const hit = pickDiscogs(items, artist, album, va, va, want);
+        if (hit && hit.score >= EXACT_SCORE) return ifOnRelease(hit, artist, onlyVarious, discogsArtists);
+        series = series || va && pickSeries(items, album);
+        if (series) break;
+    }
+    return series ? ifOnRelease(series, artist, onlyVarious, discogsArtists) : null;
+}
+
+async function discogsArtists(id) {
+    const r = await httpGetJson('https://api.discogs.com/releases/' + id + '?token=' + encodeURIComponent(discogsToken()));
+    const names = [], add = t => {
+        for (const a of (t.artists || []).concat(t.extraartists || [])) names.push(a.name, a.anv);
+        (t.sub_tracks || []).forEach(add);
+    };
+    (r && r.tracklist || []).forEach(add);
+    return names.filter(Boolean).map(n => n.replace(/\s*\(\d+\)$/, '').replace(/^(.*), The$/, '$1')); // "Name (2)", "Name, The"
+}
+
+// Discogs can have more words in front: "Magazine Name Series Name Vol. 5" for "Series Name Vol. 5".
+// This needs a number and at least three words, and all releases found must have the same words in front
+function pickSeries(items, album) {
+    const want = ' ' + norm(album) + ' ', n = numbers(want);
+    if (!n || want.trim().split(' ').length < 4) return null;
+    const name = x => ' ' + norm(x.album) + ' ', front = x => name(x).split(want)[0];
+    const hits = items.filter(x => x.url && isVarious(x.artist) && name(x).includes(want) && numbers(name(x)) === n);
+    if (!hits.length || hits.some(x => front(x) !== front(hits[0]))) return null;
+    return Object.assign({ score: MIN_SCORE, series: true }, hits.find(x => name(x).endsWith(want)) || hits[0]);
+}
+
+function pickDiscogs(items, artist, album, va, onlyVarious, want) {
+    if (want && !want.small) items.sort((a, b) => (b.kind === 'big') - (a.kind === 'big')); // the album before a single with the same name
+    const best = pickBest(items, artist, album, va, onlyVarious, want);
+    if (best || !want || !want.small) return best;
+    // A single or an EP: a release without a label counts only if there is no album of that name
+    const again = k => pickBest(items.filter(x => x.kind === k).map(x => Object.assign({}, x, { big: false, url: k ? 'x' : x.url })), artist, album, va, onlyVarious, want);
+    const big = again('big');
+    return big && big.score >= EXACT_SCORE ? null : again('');
+}
+
+// A catalogue number belongs to one release. Other labels can use the same number, so the artist must match too
+async function searchDiscogsNumber(artist, number) {
+    const bare = s => s.toLowerCase().replace(/[^a-z\d]/g, ''), names = a => a.split(RE_ARTISTS).map(norm).filter(Boolean), mine = names(artist);
+    const items = await discogsItems('per_page=100&catno=' + encodeURIComponent(number));
+    const hits = items.filter(x => x.url && x.numbers.split(',').some(n => bare(n) === bare(number)) && names(x.artist).some(a => mine.some(b => same(a, b))));
+    return hits.find(x => !x.promo) || hits[0] || null; // promo copies often have a plain sleeve
 }
 
 // MusicBrainz allows one request per second
@@ -345,7 +530,7 @@ async function mbGetJson(path) {
 }
 
 // Finds the album on MusicBrainz; the picture comes from the Cover Art Archive
-async function searchMusicBrainz(artist, album, va, onlyVarious) {
+async function searchMusicBrainz(artist, album, va, onlyVarious, want) {
     const q = s => '"' + s.replace(/["\\]/g, ' ') + '"';
     const j = await mbGetJson('release-group?fmt=json&limit=15&query=' + encodeURIComponent(
         'artist:' + q(va ? 'Various Artists' : artist) + ' AND releasegroup:' + q(album)));
@@ -357,9 +542,10 @@ async function searchMusicBrainz(artist, album, va, onlyVarious) {
         album: g.title || '',
         url: /^[0-9a-f-]{36}$/.test(g.id) ? 'https://coverartarchive.org/release-group/' + g.id + '/front-1200' : '',
         id: g.id,
+        big: g['primary-type'] === 'Album',
     }));
     for (let i = 0; i < 2; i++) {
-        const best = pickBest(items, artist, album, va, onlyVarious);
+        const best = pickBest(items, artist, album, va, onlyVarious, want);
         if (!best) return null;
         const r = await mbGetJson('release?fmt=json&limit=100&release-group=' + best.id);
         const releases = r && Array.isArray(r.releases) ? r.releases : [];
@@ -371,8 +557,8 @@ async function searchMusicBrainz(artist, album, va, onlyVarious) {
 
 function enabledSources() {
     const sources = [];
-    if (props.deezer) sources.push(['Deezer', searchDeezer]);
     if (props.itunes) sources.push(['iTunes', searchItunes]);
+    if (props.deezer) sources.push(['Deezer', searchDeezer]);
     if (props.discogs && discogsToken()) sources.push(['Discogs', searchDiscogs]);
     if (props.musicbrainz) sources.push(['MusicBrainz', searchMusicBrainz]);
     return sources;
@@ -383,10 +569,12 @@ function enabledSources() {
 // noAlbumArtistTag: %album artist% fell back to the track artist, so the album may be a compilation
 async function findCover(artist, album, noAlbumArtistTag) {
     const va = isVarious(artist);
-    album = cleanTitle(album); // search for "Album Name", not "Album Name (2CD Deluxe) CD1"
+    const s = shortTitle(album, artist), want = isShortened(s) ? s : null;
+    const number = va || !props.discogs ? '' : catalogNumber(album);
+    album = want ? s.text : cleanTitle(album); // search for "Album Name", not "Album Name (2CD Deluxe) CD1"
     const sources = enabledSources();
     const passes = [[album, va, false]];
-    if (!va && noAlbumArtistTag) passes.push([album, true, true]); // album title only, compilations only
+    if (!va && (noAlbumArtistTag || s.va)) passes.push([album, true, true]); // album title only, compilations only
     const short = looseTitle(album);
     if (short !== album) passes.push([short, va, false]);
     const use = (name, hit, note) => {
@@ -394,15 +582,24 @@ async function findCover(artist, album, noAlbumArtistTag) {
         return hit.url;
     };
     let backup = null;
-    for (const [title, passVa, onlyVarious] of passes) {
+    search: for (const [title, passVa, onlyVarious] of passes) {
         const shortened = title !== album;
         if (shortened && backup) break;
         for (const [name, fn] of sources) {
-            const hit = await fn(artist, title, passVa, onlyVarious);
+            const hit = await fn(artist, title, passVa, onlyVarious, want);
             if (!hit) continue;
-            if (shortened) return [use(name, hit, ' (closest match)')];
-            if (hit.score >= EXACT_SCORE) return [use(name, hit, '')].concat(backup ? [backup[1].url] : []);
+            if (!shortened && hit.score >= EXACT_SCORE) return [use(name, hit, '')].concat(backup ? [backup[1].url] : []);
             backup = backup || [name, hit];
+            if (shortened) break search;
+        }
+    }
+    // The catalogue number is safer than a title that is only similar
+    const hit = number && await searchDiscogsNumber(artist, number);
+    if (hit) return [use('Discogs', hit, ' (catalogue number ' + number + ')')].concat(backup ? [backup[1].url] : []);
+    if (props.discogs && discogsToken()) {
+        for (const [, passVa, onlyVarious] of passes.filter(p => p[0] === album)) {
+            const wide = await searchDiscogsText(artist, album, passVa, onlyVarious, want);
+            if (wide && !(wide.series && backup)) return [use('Discogs', wide, wide.series ? ' (series)' : ' (text search)')].concat(backup ? [backup[1].url] : []);
         }
     }
     return backup ? [use(backup[0], backup[1], ' (closest match)')] : [];
@@ -416,7 +613,11 @@ function download(url, key) {
         if (!SAFE_URL.test(url)) { log('refusing unusual URL: ' + url); resolve(false); return; }
         const jpg = key + '.jpg', part = key + '.part', fail = key + '.fail';
         const jpgPath = CACHE_DIR + '\\' + jpg, failPath = CACHE_DIR + '\\' + fail;
-        try { if (fso.FileExists(failPath)) fso.DeleteFile(failPath, true); } catch (e) { }
+        // An old cover must go first ("Search web again"), or it would look like the finished download
+        for (const p of [jpgPath, failPath]) {
+            try { if (fso.FileExists(p)) fso.DeleteFile(p, true); }
+            catch (e) { log('cannot delete ' + p + ': ' + e.message); }
+        }
 
         const inner = 'cd /d "' + CACHE_DIR + '" && curl.exe -sSfL --max-time 30 -A "' + UA + '" -o ' + part +
             ' "' + url + '" && move /y ' + part + ' ' + jpg + ' >nul || type nul > ' + fail;
@@ -601,10 +802,10 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuSeparator();
     m.AppendMenuItem(MF_STRING, 2, 'Save downloaded covers to album folder (cover.jpg)');
     m.CheckMenuItem(2, props.saveToFolder);
-    s.AppendMenuItem(MF_STRING, 10, 'Deezer');
-    s.CheckMenuItem(10, props.deezer);
     s.AppendMenuItem(MF_STRING, 11, 'iTunes');
     s.CheckMenuItem(11, props.itunes);
+    s.AppendMenuItem(MF_STRING, 10, 'Deezer');
+    s.CheckMenuItem(10, props.deezer);
     s.AppendMenuItem(discogsToken() ? MF_STRING : MF_GRAYED, 12, discogsToken() ? 'Discogs' : 'Discogs (set token first)');
     s.CheckMenuItem(12, props.discogs && !!discogsToken());
     s.AppendMenuItem(MF_STRING, 14, 'MusicBrainz');

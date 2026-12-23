@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6
+
+- More text is removed from album titles before searching:
+  - single, EP, vinyl and promo words: `Title (CDS)`, `Title Vinyl`, `Title WEB`
+  - more disc and edition text: `Title Disc Two`, `Title Bonus CD`, `Title Deluxe Edition`
+  - brackets with only formats or a country: `Title (2 Vinyl, LP)`, `Title [Japan]`
+  - `VA -` or the artist's name in front: `VA - Title`, `Artist - Title`
+- Singles and EPs no longer get the cover of a full album with the same name. They have their own file in the cover cache
+- Volume and part numbers match in any spelling: `Vol. 3`, `Volume Three` and `Vol III`, or `Part 2` and `Pt. II`
+- `ae`, `oe` and `ue` match `æ`, `ä`, `ö` and `ü`
+- Discogs finds more. If no source has an exact match, it is also searched by the catalogue number in the title and by all its text. This finds numbered series and artist names in another spelling
+- For tracks without an *Album Artist* tag, a compilation is used only if the track's artist is on it, because many compilations have the same title (not checked on MusicBrainz)
+- iTunes is now searched before Deezer. Its covers are usually larger
+- Fixed: *Search web again for this album* showed the old cover instead of the new one
+- Fixed: `Artist - Title Deluxe Edition` was searched as `Artist`
+
+After the update, click *Forget 'not found' albums* once to search all missing albums again. Otherwise each one is searched again 7 days after the last try.
+
 ## 1.5
 
 - Added MusicBrainz / Cover Art Archive as an optional fourth web source. No key needed. It is off by default because it is slow and often busy: turn it on under *Web sources*
