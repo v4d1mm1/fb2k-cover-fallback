@@ -85,6 +85,8 @@ If no source has an exact match, the script searches Discogs in two more ways:
 - by the catalogue number in the album title, for example `Album Name (ABCD 121)` or `Album Name 1990-AB123 Single`
 - by all text on Discogs, which also finds artist names in another spelling and numbered series
 
+Discogs often has several copies of a release. Normal copies come before promos, test pressings and bootlegs, and square pictures before others. That usually avoids blank promo sleeves and photos of DVD cases or cassettes.
+
 ### MusicBrainz
 
 MusicBrainz with the Cover Art Archive has many albums that iTunes and Deezer don't, and needs no key. It is off by default because its servers are slow and often busy. Turn it on with right-click → **Web sources → MusicBrainz**.

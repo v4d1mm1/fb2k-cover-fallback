@@ -21,7 +21,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.9' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.10' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -39,7 +39,7 @@ for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.9';
+const UA = 'foobar2000-WebCoverFallback/1.10';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
 const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
@@ -460,6 +460,14 @@ async function itunesArtists(id) {
 
 function discogsToken() { return (props.discogsToken || '').toString().trim(); }
 
+// Discogs puts the size in the picture address (/h:600/w:437/). DVDs, cassettes and photos of CD cases are often not square
+function isSquare(url) {
+    const m = /\/h:(\d+)\/w:(\d+)\//.exec(url);
+    return !m || Math.abs(m[1] - m[2]) <= 0.15 * Math.max(m[1], m[2]);
+}
+
+// Of equally good matches the first one is taken. So normal copies go before promos, which often have a plain sleeve,
+// and square pictures before others
 async function discogsItems(query) {
     const token = discogsToken();
     if (!token) return [];
@@ -476,8 +484,9 @@ async function discogsItems(query) {
             url: /\.(jpe?g|png)$/i.test(img) && !is(/^(betacam|u-?matic)/i) ? img : '', // skips the spacer.gif placeholder and promo video tapes
             kind, big: kind !== 'small', numbers: x.catno || '', id: x.id,
             promo: is(/^(promo|test pressing|white label|unofficial release)$/i),
+            square: isSquare(img),
         };
-    });
+    }).sort((a, b) => a.promo - b.promo || b.square - a.square);
 }
 
 async function searchDiscogs(artist, album, va, onlyVarious, want) {
@@ -536,17 +545,13 @@ function pickDiscogs(items, artist, album, va, onlyVarious, want) {
 async function searchDiscogsNumber(artist, number) {
     const bare = s => s.toLowerCase().replace(/[^a-z\d]/g, '');
     const items = await discogsItems('per_page=100&catno=' + encodeURIComponent(number));
-    const hits = items.filter(x => x.url && x.numbers.split(',').some(n => bare(n) === bare(number)) && shareArtist(x.artist, artist));
-    return hits.find(x => !x.promo) || hits[0] || null; // promo copies often have a plain sleeve
+    return items.find(x => x.url && x.numbers.split(',').some(n => bare(n) === bare(number)) && shareArtist(x.artist, artist)) || null;
 }
 
 // A barcode belongs to one release, so this is safer than any title. The artist or the title must match too, in case the tag is wrong
 async function searchBarcode(artist, album, code) {
     const title = a => norm(shortTitle(a, artist).text);
-    const pick = items => {
-        const hits = items.filter(x => x.url && (shareArtist(x.artist, artist) || isVarious(x.artist) && isVarious(artist) || same(title(x.album), title(album))));
-        return hits.find(x => !x.promo) || hits[0];
-    };
+    const pick = items => items.find(x => x.url && (shareArtist(x.artist, artist) || isVarious(x.artist) && isVarious(artist) || same(title(x.album), title(album))));
     const onItunes = props.itunes && pick(itunesItems(await httpGetJson('https://itunes.apple.com/lookup?country=' + itunesCountry() + '&upc=' + code)));
     if (onItunes) return ['iTunes', onItunes];
     const onDiscogs = props.discogs && pick(await discogsItems('per_page=100&barcode=' + code));

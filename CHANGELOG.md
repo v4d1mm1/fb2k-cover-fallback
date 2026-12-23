@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10
+
+- Better covers from Discogs: if it has several copies of a release, normal copies now come before promos, test pressings and bootlegs, and square pictures before others. Before, the cover could be a blank promo sleeve or a photo of a DVD case or cassette
+
+Covers that are already saved stay. To replace one, use *Search web again for this album*.
+
 ## 1.9
 
 - Fixed: if the *Album Artist* tag held only a space, the script searched without any artist and found nothing. It now uses the track's artist
