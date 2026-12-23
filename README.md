@@ -68,7 +68,7 @@ Discogs has the widest catalogue (budget compilations, regional releases, rariti
 1. On discogs.com go to **Settings → Developers → Generate new token**.
 2. Right-click the panel → **Web sources → Set Discogs token…** and paste it.
 
-The token is stored in the panel properties and hidden in console messages.
+The token is stored in the panel properties and hidden in console messages. It isn't encrypted, so a layout or foobar2000 profile you share can contain it. To remove it first, choose **Set Discogs token…** again, empty the box and click OK.
 
 If no source has an exact match, the script searches Discogs in two more ways:
 
