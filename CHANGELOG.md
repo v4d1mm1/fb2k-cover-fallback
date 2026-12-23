@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7
+
+- A barcode in the album title is looked up first, on iTunes and then on Discogs: `Title 1993-012345678905 Compilation`, `Title [Label, 0123 4 56789 0 5]`. A barcode belongs to one release, so this also tells releases with the same title apart. If nobody knows the barcode, the title is searched without it
+- Any number right after a year now counts as a catalogue number and is looked up on Discogs: `Title 1990-AB123 Single`, `Title 1990-1234-56789-2 Album`. Before, a number outside brackets had to start with at least three capital letters
+
+Albums that weren't found before are searched again 7 days after the last try. To do it right away, use *Search web again for this album*, or *Forget 'not found' albums* for all of them.
+
 ## 1.6
 
 - More text is removed from album titles before searching:

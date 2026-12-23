@@ -12,6 +12,7 @@ Downloaded covers can also be saved to the album folder as `cover.jpg`. foobar20
 
 - No API keys needed for iTunes, Deezer and MusicBrainz (Discogs needs a free personal token)
 - Large covers: 1200 px (iTunes), 1000 px (Deezer), ~600 px (Discogs), up to 1200 px (MusicBrainz)
+- Looks up a barcode in the album title first, so `Album Name 1993-012345678905` finds exactly that release (iTunes and Discogs)
 - Matching that tolerates common tag variations:
   - ignores edition and disc text, so `Album Name (2CD Deluxe) CD1` → `Album Name`
   - ignores catalogue numbers, years and formats, so `Album Name (ABCD 121) (1997) [FLAC]` → `Album Name`
@@ -71,7 +72,7 @@ The token is stored in the panel properties and hidden in console messages.
 
 If no source has an exact match, the script searches Discogs in two more ways:
 
-- by the catalogue number in the album title, for example `Album Name (ABCD 121)`
+- by the catalogue number in the album title, for example `Album Name (ABCD 121)` or `Album Name 1990-AB123 Single`
 - by all text on Discogs, which also finds artist names in another spelling and numbered series
 
 ### MusicBrainz
@@ -87,6 +88,7 @@ If most of your music is from one region, set *WCF.iTunes store country* in Pane
 Open **View → Console**. Every line from this script starts with `[WebCover]`:
 
 - `iTunes: "Artist - Album" for "Artist - Album"`: found, shows which result was used. The end of the line can say how:
+  - *(barcode 012345678905)*: found by the barcode in the album title
   - *(closest match)*: only part of the name matched
   - *(catalogue number ABCD 121)* or *(text search)*: found by one of the two extra Discogs searches
   - *(series)*: a numbered compilation that has more words in front on Discogs

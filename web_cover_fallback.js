@@ -21,7 +21,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.6' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.7' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -39,7 +39,7 @@ for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.6';
+const UA = 'foobar2000-WebCoverFallback/1.7';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
 const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
@@ -251,6 +251,8 @@ const RE_SMALL = /\b(single|ep|cd[sm5]|cdep|mcd|vls|maxi)\b|\be\.p\b|(^|[^\dx])(
 const RE_DISC_ANY = /[\s\-,:;.|\/(\[]+((cd|dis[ck]|dvd)\s*[-#]?\s*(\d+(?!\/\d\d)|one|two|three|four|i{1,3}|iv|[ab])|((us|uk|eu)\s+)?bonus[ -]*(cd|dis[ck]|dvd))\b(?!.*\b(mixed|compiled)\b.*\bby\b).*$/i;
 const RE_VA_FIRST = /^\W*(VA|Va|va|V\.A\.?|[Vv]arious([ _][Aa]rtists?)?)\s*[-_:\u2013](\s+|(?![a-z]))(?=\S)/; // not the French "Va-t-il"
 const RE_CATALOG_TAIL = /(\s*[-|]\s*|\s+)(?!VOL|PART|DISC)[A-Z]{3,}\d{2,}[A-Z]{0,4}$/;
+// "Title 1993-012345678905 Compilation": the barcode, the year in front of it and the release words after it
+const RE_BARCODE_TAIL = /(?:\s+(?:19|20)\d\d(?=-))?[\s,-]+\d(?:[ -]?\d){11,12}(?!\d)(.*)$/;
 const RE_EDITION_TAIL = new RegExp('(?:\\s*[:.,-]\\s*(?!\\d)|\\s+)(?!(?:and|&)\\s)(?:' + EDITION + '\\s+)+' + EDITION_END + '\\W*$', 'i');
 
 // Takes everything off a title that only describes the release: "VA - Title", "Artist - Title", "Title (single)", "Title Vinyl", "Title Disc Two".
@@ -270,6 +272,8 @@ function shortTitle(title, artist) {
         cut(RE_DISC_ANY, (x, rest, all) => !/^(19|20)\d\d$/.test(rest) && !(isVarious(artist) && /\d\s+[a-z]{3}/i.test(all))); // not "1991 CD1 Album Name"
         cut(/\s*[(\[{]([^()\[\]{}]*)[)\]}]\s*$/, inner => RE_RELEASE_WORDS.test(inner));
         cut(/\s*[(\[]([^()\[\]]*)$/, inner => RE_RELEASE_WORDS.test(inner) || isJunk(inner) || /^[A-Z]{2,}\d*$/.test(inner)); // cut off by an old tag format
+        cut(/\s*[(\[]([^()\[\]]*)[)\]]\s*$/, inner => barcode(inner)); // "[Some Label, 012345678905]"
+        cut(RE_BARCODE_TAIL, (after, rest, all) => barcode(all) && (!after.trim() || RE_RELEASE_WORDS.test(after)));
         cut(RE_RELEASE_TAIL);
         cut(RE_WEB_TAIL);
         cut(RE_CATALOG_TAIL, (sep, rest) => /[a-z]/.test(rest) && !same(norm(rest), norm(artist)));
@@ -284,13 +288,26 @@ function isShortened(s) { return s.small || s.text !== cleanTitle(s.title); }
 const RE_ARTISTS = /\s*[,;+\/]\s*|\s+(?:&|and|vs\.?|feat\.?|ft\.?|featuring|pres\.?|presents|with|x)\s+/i; // between two artists
 const RE_GUEST = /\s*[,;\/]\s*|\s+(?:vs\.?|feat\.?|ft\.?|featuring|pres\.?|presents|with)\s+/i; // keeps "Artist A & Artist B" together
 const firstArtist = a => a.split(RE_ARTISTS)[0];
+// True if the two tags have an artist in common
+function shareArtist(a, b) {
+    const names = s => s.split(RE_ARTISTS).map(norm).filter(Boolean), others = names(b);
+    return names(a).some(x => others.some(y => same(x, y)));
+}
 
 // The label's catalogue number: "Album Name (ABCD 012)", "Album Name-ABCD012 Vinyl"
 const RE_NUMBER_BRACKET = /[(\[]\s*((?=[^)\]]*[A-Z]{2})(?=[^)\]]*\d\d)[A-Z\d][A-Z\d .-]{3,15})\s*(?:[)\]]|$)/;
 const RE_NUMBER_BARE = /(?:[-|]\s*|\s)((?!VOL|PART|DISC)[A-Z]{3,}\d{2,}[A-Z]{0,4})(?![A-Za-z\d])/;
+// Right after a year it can look like anything: "Album Name 1990-AB123 Single". "1992-2012" and "2007-08-11" are dates
+const RE_NUMBER_YEAR = /\s(?:19|20)\d\d-(?!(?:(?:19|20)\d\d|\d\d-\d\d)(?:\s|$))((?=\S*\d\d)[A-Z\d][A-Z\d.\/-]{3,})(?=\s|$)/;
 function catalogNumber(title) {
-    const m = title.match(RE_NUMBER_BRACKET) || title.match(RE_NUMBER_BARE), n = m ? m[1].trim() : '';
+    const m = title.match(RE_NUMBER_YEAR) || title.match(RE_NUMBER_BRACKET) || title.match(RE_NUMBER_BARE), n = m ? m[1].trim() : '';
     return /^(cd|dvd|disc|disk|vol|part|pt|mp3|vbr|cbr)[ .-]?\d+$/i.test(n) ? '' : n;
+}
+
+// The barcode of a release, also with spaces or dashes: "Album Name 1993-012345678905", "Album Name (0123 4 56789 0 5)"
+function barcode(title) {
+    const m = title.match(/(?:^|\D)(?!(?:19|20)\d\d[ -])(\d(?:[ -]?\d){11,12})(?!\d)/);
+    return m && /\d{5}/.test(m[1]) ? m[1].replace(/\D/g, '') : ''; // "93 94 95 96 97 98" is not a barcode
 }
 
 // score() for a title that shortTitle() changed. A single or an EP never takes a full album (big)
@@ -423,14 +440,17 @@ async function searchItunes(artist, album, va, onlyVarious, want) {
     const term = va ? album : artist + ' ' + album;
     const j = await httpGetJson('https://itunes.apple.com/search?media=music&entity=album&limit=50&country=' +
         itunesCountry() + '&term=' + encodeURIComponent(term));
-    const data = j && Array.isArray(j.results) ? j.results : [];
-    return ifOnRelease(pickBest(data.map(x => ({
+    return ifOnRelease(pickBest(itunesItems(j), artist, album, va, onlyVarious, want), artist, onlyVarious, itunesArtists);
+}
+
+function itunesItems(j) {
+    return (j && Array.isArray(j.results) ? j.results : []).map(x => ({
         artist: x.artistName || '',
         album: x.collectionName || '',
         url: (x.artworkUrl100 || '').replace(/\/\d+x\d+bb\.(jpg|png)$/i, '/1200x1200bb.jpg'),
         big: x.trackCount >= BIG_RELEASE,
         id: x.collectionId,
-    })), artist, album, va, onlyVarious, want), artist, onlyVarious, itunesArtists);
+    }));
 }
 
 async function itunesArtists(id) {
@@ -514,10 +534,23 @@ function pickDiscogs(items, artist, album, va, onlyVarious, want) {
 
 // A catalogue number belongs to one release. Other labels can use the same number, so the artist must match too
 async function searchDiscogsNumber(artist, number) {
-    const bare = s => s.toLowerCase().replace(/[^a-z\d]/g, ''), names = a => a.split(RE_ARTISTS).map(norm).filter(Boolean), mine = names(artist);
+    const bare = s => s.toLowerCase().replace(/[^a-z\d]/g, '');
     const items = await discogsItems('per_page=100&catno=' + encodeURIComponent(number));
-    const hits = items.filter(x => x.url && x.numbers.split(',').some(n => bare(n) === bare(number)) && names(x.artist).some(a => mine.some(b => same(a, b))));
+    const hits = items.filter(x => x.url && x.numbers.split(',').some(n => bare(n) === bare(number)) && shareArtist(x.artist, artist));
     return hits.find(x => !x.promo) || hits[0] || null; // promo copies often have a plain sleeve
+}
+
+// A barcode belongs to one release, so this is safer than any title. The artist or the title must match too, in case the tag is wrong
+async function searchBarcode(artist, album, code) {
+    const title = a => norm(shortTitle(a, artist).text);
+    const pick = items => {
+        const hits = items.filter(x => x.url && (shareArtist(x.artist, artist) || isVarious(x.artist) && isVarious(artist) || same(title(x.album), title(album))));
+        return hits.find(x => !x.promo) || hits[0];
+    };
+    const onItunes = props.itunes && pick(itunesItems(await httpGetJson('https://itunes.apple.com/lookup?country=' + itunesCountry() + '&upc=' + code)));
+    if (onItunes) return ['iTunes', onItunes];
+    const onDiscogs = props.discogs && pick(await discogsItems('per_page=100&barcode=' + code));
+    return onDiscogs ? ['Discogs', onDiscogs] : null;
 }
 
 // MusicBrainz allows one request per second
@@ -564,13 +597,13 @@ function enabledSources() {
     return sources;
 }
 
-// The first exact match wins. A partial match is used only if no source has an exact one.
+// A barcode in the title is looked up first. Then the first exact match wins. A partial match is used only if no source has an exact one.
 // Returns image URLs in the order to try them.
 // noAlbumArtistTag: %album artist% fell back to the track artist, so the album may be a compilation
 async function findCover(artist, album, noAlbumArtistTag) {
     const va = isVarious(artist);
     const s = shortTitle(album, artist), want = isShortened(s) ? s : null;
-    const number = va || !props.discogs ? '' : catalogNumber(album);
+    const number = va || !props.discogs ? '' : catalogNumber(album), code = barcode(album);
     album = want ? s.text : cleanTitle(album); // search for "Album Name", not "Album Name (2CD Deluxe) CD1"
     const sources = enabledSources();
     const passes = [[album, va, false]];
@@ -581,6 +614,8 @@ async function findCover(artist, album, noAlbumArtistTag) {
         log(name + ': "' + hit.artist + ' - ' + hit.album + '" for "' + artist + ' - ' + album + '"' + note);
         return hit.url;
     };
+    const exact = code && await searchBarcode(artist, s.title, code);
+    if (exact) return [use(exact[0], exact[1], ' (barcode ' + code + ')')];
     let backup = null;
     search: for (const [title, passVa, onlyVarious] of passes) {
         const shortened = title !== album;
