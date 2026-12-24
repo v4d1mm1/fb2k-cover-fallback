@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.13
+
+- Fewer wrong covers for compilations. Many have the same title, so the track you're playing must now be on the release: its artist or its title. If it isn't, the next website is searched. Before, the same title was enough, even if it was an album by a single artist
+- If Discogs has the title, it's also asked for the album and the track together. That finds the right one of several compilations with the same title
+- The console says `the playing track is not on …` when a release was skipped
+
+This applies to albums whose *Album Artist* tag is `Various Artists`. Without that tag, the track's artist must be on the compilation, as before. Normal albums are searched as before.
+
+Covers that are already saved stay. To replace one, use *Search web again for this album*.
+
 ## 1.12
 
 - New: a limit for saved covers, off by default. Right-click the panel → *Limit the cache to 5000 covers (deletes the oldest)*. The script then counts the covers one minute after foobar2000 starts. If there are too many, the ones saved the longest ago are deleted, at most 100 per start

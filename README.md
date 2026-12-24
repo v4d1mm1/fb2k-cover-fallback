@@ -23,8 +23,8 @@ Downloaded covers can also be saved to the album folder as `cover.jpg`, if the f
   - uses a partial match only when no source has an exact one
   - handles `- Disc 1`, `Disc Two`, `[CD2]`, `(Диск 1)`, a leading "The", diacritics, and `ae`, `oe`, `ue` for `æ`, `ä`, `ö`, `ü`
   - a single or an EP doesn't get the cover of a full album with the same name
-  - compilations (Various Artists) are matched by album title, even if the *Album Artist* tag has the value twice
-  - tracks without an *Album Artist* tag get a second, compilation-only search. The track's artist must be on the compilation (not checked on MusicBrainz)
+  - compilations (Various Artists) are matched by album title, even if the *Album Artist* tag has the value twice. The track you play must be on the release, see [Compilations](#compilations)
+  - tracks without an *Album Artist* tag get a second, compilation-only search
 - CD1 and CD2 of the same album share one download
 - Albums it couldn't find are remembered, and it searches again after 7 days (configurable)
 - Optional limit for the cache: if there are too many covers, the oldest ones are deleted (off by default)
@@ -91,6 +91,17 @@ To put Discogs first, right-click the panel → **Web sources → 3. Discogs →
 
 Two things don't depend on the order. A barcode in the album title is always looked up first, on iTunes and then on Discogs. The two extra searches on Discogs (see below) always come last.
 
+### Compilations
+
+Many compilations have the same title. So the script also looks at the track you're playing, and reads the track list of the release it found:
+
+- If the *Album Artist* tag is `Various Artists`, the artist **or** the title of the track must be on it. One of them is enough, because tags are often spelled differently. Text in brackets after the title is ignored, such as `(Some Remix)`.
+- If there's no *Album Artist* tag, the artist must be on it. It could also be a normal album, and then the title alone isn't enough.
+
+If the track isn't on the release, the script goes on with the next website. If none has the right one, you see *No cover found*. If your tags are spelled very differently, try *Search web again for this album* during another track of the album.
+
+MusicBrainz results aren't checked this way.
+
 ### Discogs
 
 Discogs has the widest catalogue (budget compilations, regional releases, rarities) but its API requires a token:
@@ -126,6 +137,7 @@ Open **View → Console**. Every line from this script starts with `[WebCover]`:
   - *(series)*: a numbered compilation that has more words in front on Discogs
 - `search incomplete, will try again`: a source was busy or offline, so the album is searched again after 10 minutes
 - `not found: Artist - Album`: no source had a match. Check the tags
+- `the playing track is not on "Various Artists - Album"`: a compilation with this title was found, but it's another one. See [Compilations](#compilations)
 - `HTTP 401 …discogs…`: the Discogs token is wrong or was revoked
 - `download failed` / `cannot start curl`: check that `curl.exe` runs from a command prompt
 - `cover.jpg not saved, …`: the folder holds several albums, has too many tracks without an album tag, or isn't in the media library. The panel shows the cover anyway

@@ -24,7 +24,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.12' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.13' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -428,16 +428,28 @@ async function httpGetJson(url) {
     }
 }
 
-// Many compilations have the same title. If only the track's artist is known (onlyVarious), that artist must be on the compilation.
-// trackArtists: gets the artist names from its track list
-async function ifOnRelease(hit, artist, onlyVarious, trackArtists) {
-    if (!hit || !onlyVarious || (' ' + norm(hit.album) + ' ').includes(' ' + norm(artist) + ' ')) return hit; // the series name as the artist
-    const names = (await trackArtists(Number(hit.id))).filter(Boolean).map(norm);
+// The playing track as [artist, title]. Some compilations have "Various Artists" as the artist and "Artist / Title" as the title
+function trackOf(h) {
+    const artist = tf('[%artist%]', h), title = tf('[%title%]', h), both = isVarious(artist) && /^(.+?) [\/-] (.+)$/.exec(title);
+    return both ? [both[1], both[2]] : [isVarious(artist) ? '' : artist, title];
+}
+function withoutBrackets(title) { return title.replace(/\s*[(\[].*$/, '') || title; }
+
+// Many compilations have the same title, and so do albums by a single artist. So the playing track must be on the release: its artist or its title.
+// track: from trackOf(), or null for a normal album. trackList: gets [artists, titles] of the release
+async function ifOnRelease(hit, track, trackList) {
+    if (!hit || !track) return hit;
+    const [artist, title] = track, bare = s => norm(withoutBrackets(s));
     const mine = [artist].concat(artist.split(RE_GUEST), artist.split(RE_ARTISTS)).map(norm);
-    return mine.some(a => names.some(n => same(a, n) || contains(a, n))) ? hit : null;
+    if ((' ' + norm(hit.album) + ' ').includes(' ' + mine[0] + ' ')) return hit; // the series name as the artist
+    const [artists, titles] = await trackList(Number(hit.id));
+    if (artists.filter(Boolean).map(norm).some(n => mine.some(a => same(a, n) || contains(a, n)))) return hit;
+    if (titles.filter(Boolean).some(x => same(bare(title), bare(x)))) return hit;
+    log('the playing track is not on "' + hit.artist + ' - ' + hit.album + '"');
+    return null;
 }
 
-async function searchDeezer(artist, album, va, onlyVarious, want) {
+async function searchDeezer(artist, album, va, onlyVarious, want, track) {
     const q = s => s.replace(/"/g, '');
     const queries = va
         ? ['album:"' + q(album) + '"', album]
@@ -453,24 +465,25 @@ async function searchDeezer(artist, album, va, onlyVarious, want) {
             big: x.nb_tracks >= BIG_RELEASE,
             id: x.id,
         })), artist, album, va, onlyVarious, want);
-        if (best && best.score >= EXACT_SCORE) return ifOnRelease(best, artist, onlyVarious, deezerArtists);
+        if (best && best.score >= EXACT_SCORE) return ifOnRelease(best, track, deezerTracks);
         backup = backup || best;
     }
-    return ifOnRelease(backup, artist, onlyVarious, deezerArtists);
+    return ifOnRelease(backup, track, deezerTracks);
 }
 
-async function deezerArtists(id) {
+async function deezerTracks(id) {
     const j = await httpGetJson('https://api.deezer.com/album/' + id + '/tracks?limit=200');
-    return (j && j.data || []).map(t => t.artist && t.artist.name);
+    const all = j && j.data || [];
+    return [all.map(t => t.artist && t.artist.name), all.map(t => t.title)];
 }
 
 function itunesCountry() { return encodeURIComponent((props.itunesCountry || 'US').toString().trim().slice(0, 2) || 'US'); }
 
-async function searchItunes(artist, album, va, onlyVarious, want) {
+async function searchItunes(artist, album, va, onlyVarious, want, track) {
     const term = va ? album : artist + ' ' + album;
     const j = await httpGetJson('https://itunes.apple.com/search?media=music&entity=album&limit=50&country=' +
         itunesCountry() + '&term=' + encodeURIComponent(term));
-    return ifOnRelease(pickBest(itunesItems(j), artist, album, va, onlyVarious, want), artist, onlyVarious, itunesArtists);
+    return ifOnRelease(pickBest(itunesItems(j), artist, album, va, onlyVarious, want), track, itunesTracks);
 }
 
 function itunesItems(j) {
@@ -483,9 +496,10 @@ function itunesItems(j) {
     }));
 }
 
-async function itunesArtists(id) {
+async function itunesTracks(id) {
     const j = await httpGetJson('https://itunes.apple.com/lookup?entity=song&limit=200&country=' + itunesCountry() + '&id=' + id);
-    return (j && j.results || []).map(t => t.artistName);
+    const all = j && j.results || [];
+    return [all.map(t => t.artistName), all.map(t => t.trackName)];
 }
 
 function discogsToken() { return (props.discogsToken || '').toString().trim(); }
@@ -519,35 +533,39 @@ async function discogsItems(query) {
     }).sort((a, b) => a.promo - b.promo || b.square - a.square);
 }
 
-async function searchDiscogs(artist, album, va, onlyVarious, want) {
-    const items = await discogsItems('per_page=' + (want && want.small ? 100 : 25) + '&release_title=' + encodeURIComponent(album) +
-        (va ? '' : '&artist=' + encodeURIComponent(artist)));
-    return ifOnRelease(pickDiscogs(items, artist, album, va, onlyVarious, want), artist, onlyVarious, discogsArtists);
+async function searchDiscogs(artist, album, va, onlyVarious, want, track) {
+    const search = async more => pickDiscogs(await discogsItems('per_page=' + (want && want.small ? 100 : 25) + '&release_title=' + encodeURIComponent(album) +
+        (va ? '' : '&artist=' + encodeURIComponent(artist)) + more), artist, album, va, onlyVarious, want);
+    const hit = await search('');
+    if (!hit || !track) return hit;
+    // Discogs can also look for the album and the playing track together. That finds the right one of several with the same title
+    return track[1] && await search('&track=' + encodeURIComponent(withoutBrackets(track[1]))) || ifOnRelease(hit, track, discogsTracks);
 }
 
 // The artist field of Discogs misses "Artist A & Artist B" and names spelled differently on the release, and "Volume 1" misses "Volume One".
 // So this searches all its text, with the plain number and without it. The names are compared as strictly as before
-async function searchDiscogsText(artist, album, va, onlyVarious, want) {
+async function searchDiscogsText(artist, album, va, onlyVarious, want, track) {
     const text = f => album.replace(RE_COUNTED_TEXT, (m, word, n) => toNumber(n) ? ' ' + f(toNumber(n)) + ' ' : m).replace(/\s+/g, ' ').trim() || album;
     let series = null;
     for (const t of new Set(va ? [text(n => n), text(n => '')] : [text(n => '')])) {
         const items = await discogsItems('per_page=100&q=' + encodeURIComponent((va ? '' : artist + ' ') + t));
         const hit = pickDiscogs(items, artist, album, va, va, want);
-        if (hit && hit.score >= EXACT_SCORE) return ifOnRelease(hit, artist, onlyVarious, discogsArtists);
+        if (hit && hit.score >= EXACT_SCORE) return ifOnRelease(hit, track, discogsTracks);
         series = series || va && pickSeries(items, album);
         if (series) break;
     }
-    return series ? ifOnRelease(series, artist, onlyVarious, discogsArtists) : null;
+    return ifOnRelease(series, track, discogsTracks);
 }
 
-async function discogsArtists(id) {
+async function discogsTracks(id) {
     const r = await httpGetJson('https://api.discogs.com/releases/' + id + '?token=' + encodeURIComponent(discogsToken()));
-    const names = [], add = t => {
+    const names = [], titles = [], add = t => {
+        titles.push(t.title);
         for (const a of (t.artists || []).concat(t.extraartists || [])) names.push(a.name, a.anv);
         (t.sub_tracks || []).forEach(add);
     };
     (r && r.tracklist || []).forEach(add);
-    return names.filter(Boolean).map(n => n.replace(/\s*\(\d+\)$/, '').replace(/^(.*), The$/, '$1')); // "Name (2)", "Name, The"
+    return [names.filter(Boolean).map(n => n.replace(/\s*\(\d+\)$/, '').replace(/^(.*), The$/, '$1')), titles]; // "Name (2)", "Name, The"
 }
 
 // Discogs can have more words in front: "Magazine Name Series Name Vol. 5" for "Series Name Vol. 5".
@@ -643,7 +661,8 @@ function enabledSources() { return sourceOrder().filter(isOn).map(k => WEBSITES[
 // A barcode in the title is looked up first. Then the first exact match wins. A partial match is used only if no source has an exact one.
 // Returns image URLs in the order to try them.
 // noAlbumArtistTag: %album artist% fell back to the track artist, so the album may be a compilation
-async function findCover(artist, album, noAlbumArtistTag) {
+// track: the playing track from trackOf(). It tells whether a compilation is the right one
+async function findCover(artist, album, noAlbumArtistTag, track) {
     const va = isVarious(artist);
     const s = shortTitle(album, artist), want = isShortened(s) ? s : null;
     const number = va || !props.discogs ? '' : catalogNumber(album), code = barcode(album);
@@ -653,6 +672,8 @@ async function findCover(artist, album, noAlbumArtistTag) {
     if (!va && (noAlbumArtistTag || s.va)) passes.push([album, true, true]); // album title only, compilations only
     const short = looseTitle(album);
     if (short !== album) passes.push([short, va, false]);
+    // Its title proves nothing if the track is named like the album, or if this can be a normal album. Then only the artist counts
+    if (track && (!va || [album, short].some(t => same(norm(withoutBrackets(track[1])), norm(t))))) track = [track[0], ''];
     const use = (name, hit, note) => {
         log(name + ': "' + hit.artist + ' - ' + hit.album + '" for "' + artist + ' - ' + album + '"' + note);
         return hit.url;
@@ -664,7 +685,7 @@ async function findCover(artist, album, noAlbumArtistTag) {
         const shortened = title !== album;
         if (shortened && backup) break;
         for (const [name, fn] of sources) {
-            const hit = await fn(artist, title, passVa, onlyVarious, want);
+            const hit = await fn(artist, title, passVa, onlyVarious, want, passVa ? track : null);
             if (!hit) continue;
             if (!shortened && hit.score >= EXACT_SCORE) return [use(name, hit, '')].concat(backup ? [backup[1].url] : []);
             backup = backup || [name, hit];
@@ -676,7 +697,7 @@ async function findCover(artist, album, noAlbumArtistTag) {
     if (hit) return [use('Discogs', hit, ' (catalogue number ' + number + ')')].concat(backup ? [backup[1].url] : []);
     if (props.discogs && discogsToken()) {
         for (const [, passVa, onlyVarious] of passes.filter(p => p[0] === album)) {
-            const wide = await searchDiscogsText(artist, album, passVa, onlyVarious, want);
+            const wide = await searchDiscogsText(artist, album, passVa, onlyVarious, want, passVa ? track : null);
             if (wide && !(wide.series && backup)) return [use('Discogs', wide, wide.series ? ' (series)' : ' (text search)')].concat(backup ? [backup[1].url] : []);
         }
     }
@@ -716,11 +737,11 @@ function download(url, key) {
 }
 
 // One lookup per album at a time, even if several tracks ask for it
-function fetchToCache(artist, album, key, noAlbumArtistTag) {
+function fetchToCache(artist, album, key, noAlbumArtistTag, track) {
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
         const errorsBefore = netErrors;
-        const urls = await findCover(artist, album, noAlbumArtistTag);
+        const urls = await findCover(artist, album, noAlbumArtistTag, track);
         paused.delete(key);
         if (!urls.length && netErrors > errorsBefore) {
             log('search incomplete, will try again later: ' + artist + ' - ' + album);
@@ -863,7 +884,7 @@ async function show(h, forceWeb) {
     if (enabledSources().length) setImage(null, 'Searching web\u2026');
     else { setImage(null, 'No cover (web sources off)'); return; }
 
-    const result = await fetchToCache(artist, album, key, !tf('$meta(album artist)', h));
+    const result = await fetchToCache(artist, album, key, !tf('$meta(album artist)', h), trackOf(h));
     if (result === 'ok') maybeSaveToFolder(h, cached); // even if the user has moved on
     if (my !== gen) return;
 
