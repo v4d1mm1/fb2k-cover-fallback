@@ -7,7 +7,8 @@
  *      Preferences > Display > Album art > Front cover)
  *   2. This panel's own cache (covers it downloaded earlier)
  *   3. Web: iTunes, Deezer, Discogs, then MusicBrainz / Cover Art Archive
- *      (off by default: slow, and often busy).
+ *      (off by default: slow, and often busy). To change the order: right-click
+ *      the panel > Web sources > a website > Move up / Move down.
  *      Only Discogs needs a key, a free personal access token: discogs.com >
  *      Settings > Developers > Generate new token, then right-click the panel >
  *      Web sources > Set Discogs token
@@ -21,7 +22,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.10' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.11' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -30,6 +31,7 @@ const PROP = {
     itunes: ['WCF.Source: iTunes', true],
     discogs: ['WCF.Source: Discogs', true],
     musicbrainz: ['WCF.Source: MusicBrainz', false],
+    sourceOrder: ['WCF.Source order', 'iTunes, Deezer, Discogs, MusicBrainz'],
     discogsToken: ['WCF.Discogs personal access token', ''],
     itunesCountry: ['WCF.iTunes store country (2 letters)', 'US'],
     missRetryDays: ['WCF.Retry not-found albums after (days)', 7],
@@ -39,7 +41,7 @@ for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.10';
+const UA = 'foobar2000-WebCoverFallback/1.11';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
 const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
@@ -593,14 +595,22 @@ async function searchMusicBrainz(artist, album, va, onlyVarious, want) {
     return null;
 }
 
-function enabledSources() {
-    const sources = [];
-    if (props.itunes) sources.push(['iTunes', searchItunes]);
-    if (props.deezer) sources.push(['Deezer', searchDeezer]);
-    if (props.discogs && discogsToken()) sources.push(['Discogs', searchDiscogs]);
-    if (props.musicbrainz) sources.push(['MusicBrainz', searchMusicBrainz]);
-    return sources;
+// name, search function, number in the menu (+ 100: move up, + 200: move down)
+const WEBSITES = {
+    itunes: ['iTunes', searchItunes, 11],
+    deezer: ['Deezer', searchDeezer, 10],
+    discogs: ['Discogs', searchDiscogs, 12],
+    musicbrainz: ['MusicBrainz', searchMusicBrainz, 14],
+};
+const isOn = k => props[k] && (k !== 'discogs' || !!discogsToken());
+
+// The order in the settings. Unknown names are ignored, missing websites come last
+function sourceOrder() {
+    const known = Object.keys(WEBSITES);
+    const typed = (props.sourceOrder || '').toString().toLowerCase().split(/[^a-z]+/).filter(k => known.includes(k));
+    return [...new Set(typed.concat(known))];
 }
+function enabledSources() { return sourceOrder().filter(isOn).map(k => WEBSITES[k]); }
 
 // A barcode in the title is looked up first. Then the first exact match wins. A partial match is used only if no source has an exact one.
 // Returns image URLs in the order to try them.
@@ -880,14 +890,18 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuSeparator();
     m.AppendMenuItem(MF_STRING, 2, 'Save downloaded covers to album folder (cover.jpg)');
     m.CheckMenuItem(2, props.saveToFolder);
-    s.AppendMenuItem(MF_STRING, 11, 'iTunes');
-    s.CheckMenuItem(11, props.itunes);
-    s.AppendMenuItem(MF_STRING, 10, 'Deezer');
-    s.CheckMenuItem(10, props.deezer);
-    s.AppendMenuItem(discogsToken() ? MF_STRING : MF_GRAYED, 12, discogsToken() ? 'Discogs' : 'Discogs (set token first)');
-    s.CheckMenuItem(12, props.discogs && !!discogsToken());
-    s.AppendMenuItem(MF_STRING, 14, 'MusicBrainz');
-    s.CheckMenuItem(14, props.musicbrainz);
+    const order = sourceOrder(), on = order.filter(isOn);
+    for (const k of on.concat(order.filter(x => !on.includes(x)))) { // websites that are off come last
+        const [name, , id] = WEBSITES[k], place = on.indexOf(k);
+        if (k === 'discogs' && !discogsToken()) { s.AppendMenuItem(MF_GRAYED, id, 'Discogs (set token first)'); continue; }
+        const w = window.CreatePopupMenu();
+        w.AppendMenuItem(MF_STRING, id, 'Use this website');
+        w.CheckMenuItem(id, place >= 0);
+        w.AppendMenuSeparator();
+        w.AppendMenuItem(place > 0 ? MF_STRING : MF_GRAYED, id + 100, 'Move up');
+        w.AppendMenuItem(place >= 0 && place < on.length - 1 ? MF_STRING : MF_GRAYED, id + 200, 'Move down');
+        w.AppendTo(s, MF_STRING, place >= 0 ? (place + 1) + '. ' + name : name + ' (off)');
+    }
     s.AppendMenuSeparator();
     s.AppendMenuItem(MF_STRING, 13, 'Set Discogs token\u2026');
     s.AppendTo(m, MF_STRING, 'Web sources');
@@ -897,7 +911,12 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuSeparator();
     m.AppendMenuItem(MF_STRING, 30, 'Panel properties\u2026');
 
-    switch (m.TrackPopupMenu(x, y)) {
+    const pick = m.TrackPopupMenu(x, y);
+    if (pick > 100) { // trades places with the nearest website that is on
+        const a = on.find(k => WEBSITES[k][2] === pick % 100), b = on[on.indexOf(a) + (pick > 200 ? 1 : -1)];
+        setProp('sourceOrder', order.map(k => WEBSITES[k === a ? b : k === b ? a : k][0]).join(', '));
+    }
+    switch (pick) {
         case 1: if (curHandle) show(curHandle, true).catch(e => log('error: ' + e.message)); break;
         case 2:
             setProp('saveToFolder', !props.saveToFolder);

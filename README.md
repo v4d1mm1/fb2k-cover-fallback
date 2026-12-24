@@ -4,7 +4,7 @@ An album art panel script for [foobar2000](https://www.foobar2000.org/) that sho
 
 1. **Local art**: embedded art, or image files in the album folder, using your own *Preferences → Display → Album art → Front cover* settings
 2. **Cache**: covers this panel downloaded before
-3. **Web**: iTunes → Deezer → Discogs (optional) → MusicBrainz (optional)
+3. **Web**: iTunes → Deezer → Discogs (optional) → MusicBrainz (optional). You can [change this order](#order-of-the-websites)
 
 Downloaded covers can also be saved to the album folder as `cover.jpg`, if the folder holds a single album. foobar2000 then treats them as local art from then on, and so does every other player.
 
@@ -53,7 +53,8 @@ Right-click the panel:
 |---|---|
 | Search web again for this album | Ignores the cache and the not-found list for the current album |
 | Save downloaded covers to album folder (cover.jpg) | Off by default. Never overwrites an existing `cover.jpg`, and skips folders with several albums. See below |
-| Web sources → iTunes / Deezer / Discogs / MusicBrainz | Turn sources on or off. They are searched in this order |
+| Web sources → a website → Use this website | Turns the website on or off. The numbers show the order of the search |
+| Web sources → a website → Move up / Move down | Changes the order. See below |
 | Web sources → Set Discogs token… | See below |
 | Open cache folder | Opens `<foobar2000 profile>\web_cover_cache\` |
 | Forget 'not found' albums | Searches all previously missed albums again |
@@ -70,6 +71,14 @@ foobar2000 shows a `cover.jpg` for every track in its folder. So before saving o
 - more than half of its tracks have an album tag. The others are ignored
 
 If a cover isn't saved, the panel still shows it from its own cache.
+
+### Order of the websites
+
+The first website with an exact match wins. So the order decides which cover you get, but not whether one is found. iTunes comes first by default, because its covers are usually the largest.
+
+To put Discogs first, right-click the panel → **Web sources → 3. Discogs → Move up**, then do it once more. Covers that are already saved stay. To replace one, use *Search web again for this album*.
+
+Two things don't depend on the order. A barcode in the album title is always looked up first, on iTunes and then on Discogs. The two extra searches on Discogs (see below) always come last.
 
 ### Discogs
 
@@ -89,7 +98,7 @@ Discogs often has several copies of a release. Normal copies come before promos,
 
 ### MusicBrainz
 
-MusicBrainz with the Cover Art Archive has many albums that iTunes and Deezer don't, and needs no key. It is off by default because its servers are slow and often busy. Turn it on with right-click → **Web sources → MusicBrainz**.
+MusicBrainz with the Cover Art Archive has many albums that iTunes and Deezer don't, and needs no key. It is off by default because its servers are slow and often busy. Turn it on with right-click → **Web sources → MusicBrainz → Use this website**.
 
 ### iTunes store country
 

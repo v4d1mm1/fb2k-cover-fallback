@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.11
+
+- You can now change the order in which the websites are searched: right-click the panel → *Web sources*, choose a website, then *Move up* or *Move down*. The numbers in the menu show the order. By default it stays iTunes, Deezer, Discogs, MusicBrainz
+- Each website now has its own small menu, and *Use this website* turns it on or off
+
+Covers that are already saved stay. To replace one, use *Search web again for this album*.
+
 ## 1.10
 
 - Better covers from Discogs: if it has several copies of a release, normal copies now come before promos, test pressings and bootlegs, and square pictures before others. Before, the cover could be a blank promo sleeve or a photo of a DVD case or cassette
