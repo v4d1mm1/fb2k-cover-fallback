@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12
+
+- New: a limit for saved covers, off by default. Right-click the panel → *Limit the cache to 5000 covers (deletes the oldest)*. The script then counts the covers one minute after foobar2000 starts. If there are too many, the ones saved the longest ago are deleted, at most 100 per start
+- *Set cache limit…* in the same menu changes the number
+
+When you play an album whose cover was deleted, it's downloaded again. Nothing in your music folders is ever deleted.
+
 ## 1.11
 
 - You can now change the order in which the websites are searched: right-click the panel → *Web sources*, choose a website, then *Move up* or *Move down*. The numbers in the menu show the order. By default it stays iTunes, Deezer, Discogs, MusicBrainz

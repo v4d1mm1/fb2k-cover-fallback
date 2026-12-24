@@ -16,13 +16,15 @@
  * Downloaded covers go to <profile>\web_cover_cache\. Optionally (right-click menu)
  * they are also copied to the album folder as cover.jpg, so every foobar2000 panel
  * sees them as local art from then on. Folders with several albums are skipped.
+ * The menu can also limit the cache (off by default): a minute after the start, the
+ * oldest covers above the limit are deleted.
  *
  * Requirements: Windows 10 1803+ (uses the built-in curl.exe for image downloads).
  * Right-click: panel menu. Shift + right-click: the host's default menu.
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.11' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.12' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -35,13 +37,15 @@ const PROP = {
     discogsToken: ['WCF.Discogs personal access token', ''],
     itunesCountry: ['WCF.iTunes store country (2 letters)', 'US'],
     missRetryDays: ['WCF.Retry not-found albums after (days)', 7],
+    limitCache: ['WCF.Limit the cache (deletes the oldest covers)', false],
+    maxCovers: ['WCF.Cache limit (covers)', 5000],
 };
 const props = {};
 for (const k in PROP) props[k] = window.GetProperty(PROP[k][0], PROP[k][1]);
 function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
-const UA = 'foobar2000-WebCoverFallback/1.11';
+const UA = 'foobar2000-WebCoverFallback/1.12';
 const HTTP_TIMEOUT_MS = 15000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
 const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
@@ -118,7 +122,31 @@ function cacheKey(artist, album) {
     const s = (artist + '\u0001' + cleanTitle(album) + mark).toLowerCase().trim();
     return fnv(s, 0x811c9dc5) + fnv(s, 0x01234567);
 }
-function cachePath(key) { return CACHE_DIR + '\\' + key + '.jpg'; }
+// Every path that is deleted comes from here: only our own folder, and only our own kind of file name
+function cachePath(key) {
+    if (!/^[0-9a-f]{16}$/.test(key)) throw new Error('not a cover of ours: ' + key);
+    return CACHE_DIR + '\\' + key + '.jpg';
+}
+
+// How many covers the cache may hold. A setting that makes no sense counts as the default
+function maxCovers() { const n = Math.floor(props.maxCovers); return n >= 1 ? n : PROP.maxCovers[1]; }
+
+// Once, a minute after the start, and only if the limit is on: the covers saved the longest ago go, at most 100
+// Only our own folder and our own kind of file name. Files that are read-only or in use stay
+function trimCache() {
+    if (!props.limitCache) return;
+    const saved = k => { try { return +new Date(fso.GetFile(cachePath(k)).DateLastModified) || Math.random(); } catch (e) { return Math.random(); } };
+    try {
+        const keys = utils.Glob(CACHE_DIR + '\\*.jpg').map(p => (/[\\/]([0-9a-f]{16})\.jpg$/.exec(p) || [])[1]).filter(k => k);
+        log('cache: ' + keys.length + ' covers, limit ' + maxCovers());
+        let extra = Math.min(100, keys.length - maxCovers());
+        if (extra <= 0) return; // nothing to do, so don't read the dates
+        for (const [, old] of keys.map(k => [saved(k), k]).sort((a, b) => a[0] - b[0])) {
+            if (extra <= 0) break;
+            try { fso.DeleteFile(cachePath(old)); extra--; log('deleted ' + old + '.jpg'); } catch (e) { }
+        }
+    } catch (e) { log('cannot clean the cache: ' + e.message); }
+}
 
 // ---------- matching ----------
 const RU_DISC = '\u0434\u0438\u0441\u043a'; // "disc" in Russian
@@ -662,7 +690,7 @@ function download(url, key) {
     return new Promise(resolve => {
         if (!SAFE_URL.test(url)) { log('refusing unusual URL: ' + url); resolve(false); return; }
         const jpg = key + '.jpg', part = key + '.part', fail = key + '.fail';
-        const jpgPath = CACHE_DIR + '\\' + jpg, failPath = CACHE_DIR + '\\' + fail;
+        const jpgPath = cachePath(key), failPath = CACHE_DIR + '\\' + fail;
         // An old cover must go first ("Search web again"), or it would look like the finished download
         for (const p of [jpgPath, failPath]) {
             try { if (fso.FileExists(p)) fso.DeleteFile(p, true); }
@@ -908,6 +936,9 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuSeparator();
     m.AppendMenuItem(MF_STRING, 20, 'Open cache folder');
     m.AppendMenuItem(MF_STRING, 21, "Forget 'not found' albums");
+    m.AppendMenuItem(MF_STRING, 22, 'Limit the cache to ' + maxCovers() + ' covers (deletes the oldest)');
+    m.CheckMenuItem(22, props.limitCache);
+    m.AppendMenuItem(MF_STRING, 23, 'Set cache limit\u2026');
     m.AppendMenuSeparator();
     m.AppendMenuItem(MF_STRING, 30, 'Panel properties\u2026');
 
@@ -944,6 +975,16 @@ function on_mouse_rbtn_up(x, y) {
         }
         case 20: try { shell.Run('explorer.exe "' + CACHE_DIR + '"', 1, false); } catch (e) { log(e.message); } break;
         case 21: misses = {}; paused.clear(); saveMisses(); curId = ''; refresh(); break;
+        case 22: setProp('limitCache', !props.limitCache); break;
+        case 23: {
+            let n = '';
+            try {
+                n = utils.InputBox(window.ID, 'Maximum number of covers in the cache\n(5000 covers take up about 1 GB)',
+                    'Web Cover Fallback', String(maxCovers()), false).replace(/[\s.,]/g, ''); // "5,000" is 5000, not 5
+            } catch (e) { }
+            if (/^[1-9]\d{0,8}$/.test(n)) setProp('maxCovers', +n);
+            break;
+        }
         case 30: window.ShowProperties(); break;
     }
     return true;
@@ -954,3 +995,4 @@ updateUI();
 ensureDir();
 loadMisses();
 refresh();
+setTimeout(trimCache, 60000); // not at once, foobar2000 is busy while it starts

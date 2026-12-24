@@ -27,6 +27,7 @@ Downloaded covers can also be saved to the album folder as `cover.jpg`, if the f
   - tracks without an *Album Artist* tag get a second, compilation-only search. The track's artist must be on the compilation (not checked on MusicBrainz)
 - CD1 and CD2 of the same album share one download
 - Albums it couldn't find are remembered, and it searches again after 7 days (configurable)
+- Optional limit for the cache: if there are too many covers, the oldest ones are deleted (off by default)
 - Lookups run in the background, and skipping tracks mid-search never shows the wrong cover
 - Follows the playing track, or the focused track when playback is stopped
 - Uses your Default UI / Columns UI font and colours
@@ -58,6 +59,8 @@ Right-click the panel:
 | Web sources → Set Discogs token… | See below |
 | Open cache folder | Opens `<foobar2000 profile>\web_cover_cache\` |
 | Forget 'not found' albums | Searches all previously missed albums again |
+| Limit the cache to 5000 covers (deletes the oldest) | Off by default. See below |
+| Set cache limit… | Changes the number of covers |
 | Panel properties… | All settings, including the iTunes store country and the retry interval |
 
 **Shift + right-click** opens the host's own menu.
@@ -71,6 +74,14 @@ foobar2000 shows a `cover.jpg` for every track in its folder. So before saving o
 - more than half of its tracks have an album tag. The others are ignored
 
 If a cover isn't saved, the panel still shows it from its own cache.
+
+### Limiting the cache
+
+Normally every downloaded cover stays in the cache. 5000 covers take up about 1 GB. To set a limit, right-click the panel → **Limit the cache to 5000 covers (deletes the oldest)**. **Set cache limit…** changes the number.
+
+If the limit is on, the script counts the covers once, one minute after foobar2000 starts. If there are too many, it deletes the ones that were saved the longest ago, at most 100 per start. When you play one of those albums again, its cover is downloaded again.
+
+Only covers in the script's own cache folder are deleted, never anything in your music folders. They don't go to the Recycle Bin. To protect a cover from this, make its file in the cache folder read-only.
 
 ### Order of the websites
 
@@ -119,6 +130,7 @@ Open **View → Console**. Every line from this script starts with `[WebCover]`:
 - `download failed` / `cannot start curl`: check that `curl.exe` runs from a command prompt
 - `cover.jpg not saved, …`: the folder holds several albums, has too many tracks without an album tag, or isn't in the media library. The panel shows the cover anyway
 - `cannot delete …`: the old cover is in use, so it can't be replaced. Close foobar2000 and delete the file named in that line
+- `cache: 5003 covers, limit 5000` and `deleted …`: the cache limit is on, and these files were deleted because there were too many
 
 If an album is not found, look at the exact artist and album in the `not found` line. Extra text in the tag is the usual cause.
 
@@ -128,6 +140,7 @@ If an album is not found, look at the exact artist and album in the `not found` 
 - Web searches use `Msxml2.ServerXMLHTTP.6.0` asynchronously.
 - Images are downloaded by `curl.exe` into the cache folder under ASCII-only file names (a hash of artist + album), so non-Latin paths are never passed on a command line. Image URLs are checked against a strict pattern before use.
 - The optional copy to the album folder uses `Scripting.FileSystemObject`, which handles Unicode paths. Before that, one search in the media library checks what the folder holds. This is done once per folder until foobar2000 is closed, and only if the option is on.
+- The cache limit deletes files one by one, only in the cache folder, and only if the name is 16 characters from 0-9 and a-f plus `.jpg`, like the script's own covers. Files that are read-only or in use stay.
 
 ## License
 
