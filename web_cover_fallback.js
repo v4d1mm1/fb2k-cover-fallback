@@ -24,7 +24,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.13' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.14' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -153,8 +153,8 @@ const RU_DISC = '\u0434\u0438\u0441\u043a'; // "disc" in Russian
 const EDITION_WORDS = 'editions?|remaster\\w*|deluxe|versions?|bonus|expanded|anniversary|mono|stereo|explicit|reissue|special|limited|collector\\w*|promo';
 // A bracket with one of these words says nothing about which album it is: "(Deluxe Edition)", "(2CD)", "[FLAC]"
 const RE_JUNK_WORD = new RegExp('\\b(' + EDITION_WORDS + '|\\d*\\s*cds?|cd\\s*\\d+|dis[ck]\\s*\\d+|flac|mp3|lossless|\\d+\\s*kbps)\\b|^\\s*(\\d+\\s*)?' + RU_DISC + '\\s*\\d', 'i');
-// ...but these tell albums apart, so they stay: "(Part 2)", "(Live 1995)"
-const RE_KEEP_WORD = /\b(vol|volume|part|pt|live|series|chapter|session|sessions|book|act|no)\b/i;
+// ...but these tell albums apart, so they stay: "(Part 2)", "(Live 1995)", "(Live95)"
+const RE_KEEP_WORD = /\b(vol|volume|part|pt|live|series|chapter|session|sessions|book|act|no)(?![a-z])/i;
 // " - 2011 Remaster", " - Deluxe Edition". Only edition words may follow the dash: "Artist - Title Deluxe Edition" keeps its title
 const EDITION = "(?:special|limited|ltd\\.?|deluxe|expanded|extended|collector'?s|anniversary|\\d+(?:st|nd|rd|th)|(?:19|20)\\d\\d|\\d+ years?|remaster(?:ed)?|digital(?:ly)?|bonus|tracks?|original|super|ultimate|definitive|japan(?:ese)?|european?|uk|us|gold|platinum|silver|exclusive|and|&|the)";
 const EDITION_END = '(?:edition|version|re-?issue|remaster(?:ed)?)';
@@ -302,7 +302,7 @@ function shortTitle(title, artist) {
         cut(RE_DISC_ANY, (x, rest, all) => !/^(19|20)\d\d$/.test(rest) && !(isVarious(artist) && /\d\s+[a-z]{3}/i.test(all))); // not "1991 CD1 Album Name"
         cut(/\s*[(\[{]([^()\[\]{}]*)[)\]}]\s*$/, inner => RE_RELEASE_WORDS.test(inner));
         cut(/\s*[(\[]([^()\[\]]*)$/, inner => RE_RELEASE_WORDS.test(inner) || isJunk(inner) || /^[A-Z]{2,}\d*$/.test(inner)); // cut off by an old tag format
-        cut(/\s*[(\[]([^()\[\]]*)[)\]]\s*$/, inner => barcode(inner)); // "[Some Label, 012345678905]"
+        cut(/\s*[(\[]([^()\[\]]*)[)\]]\s*$/, inner => barcode(inner) || RE_NUMBER_WORD.test(inner) && !RE_KEEP_WORD.test(inner)); // "[Some Label, 012345678905]", "(abccd4)"
         cut(RE_BARCODE_TAIL, (after, rest, all) => barcode(all) && (!after.trim() || RE_RELEASE_WORDS.test(after)));
         cut(RE_RELEASE_TAIL);
         cut(RE_WEB_TAIL);
@@ -326,12 +326,16 @@ function shareArtist(a, b) {
 
 // The label's catalogue number: "Album Name (ABCD 012)", "Album Name-ABCD012 Vinyl"
 const RE_NUMBER_BRACKET = /[(\[]\s*((?=[^)\]]*[A-Z]{2})(?=[^)\]]*\d\d)[A-Z\d][A-Z\d .-]{3,15})\s*(?:[)\]]|$)/;
+// One word in capitals or not, with two digits or "cd4": "abccd4", "Abcd012CD". Clear enough to take it off the title
+const RE_NUMBER_WORD = /^\s*(?=\S{5})[a-z]{2,}([.-]?\d{2,}|cd\d)[a-z\d-]*\s*$/i;
+// Any such word, also "(AB1)". It stays in the title and is only looked up on Discogs
+const RE_NUMBER_ANY = /[(\[]\s*([a-z]{2,}[.-]?\d+[a-z\d-]*)\s*[)\]]/i;
 const RE_NUMBER_BARE = /(?:[-|]\s*|\s)((?!VOL|PART|DISC)[A-Z]{3,}\d{2,}[A-Z]{0,4})(?![A-Za-z\d])/;
 // Right after a year it can look like anything: "Album Name 1990-AB123 Single". "1992-2012" and "2007-08-11" are dates
 const RE_NUMBER_YEAR = /\s(?:19|20)\d\d-(?!(?:(?:19|20)\d\d|\d\d-\d\d)(?:\s|$))((?=\S*\d\d)[A-Z\d][A-Z\d.\/-]{3,})(?=\s|$)/;
 function catalogNumber(title) {
-    const m = title.match(RE_NUMBER_YEAR) || title.match(RE_NUMBER_BRACKET) || title.match(RE_NUMBER_BARE), n = m ? m[1].trim() : '';
-    return /^(cd|dvd|disc|disk|vol|part|pt|mp3|vbr|cbr)[ .-]?\d+$/i.test(n) ? '' : n;
+    const m = title.match(RE_NUMBER_YEAR) || title.match(RE_NUMBER_BRACKET) || title.match(RE_NUMBER_ANY) || title.match(RE_NUMBER_BARE), n = m ? m[1].trim() : '';
+    return /^(cds?|dvd|disc|disk|vol|part|pt|mp3?|vbr|cbr)[ .-]?\d+$/i.test(n) ? '' : n;
 }
 
 // The barcode of a release, also with spaces or dashes: "Album Name 1993-012345678905", "Album Name (0123 4 56789 0 5)"
@@ -542,6 +546,13 @@ async function searchDiscogs(artist, album, va, onlyVarious, want, track) {
     return track[1] && await search('&track=' + encodeURIComponent(withoutBrackets(track[1]))) || ifOnRelease(hit, track, discogsTracks);
 }
 
+// True if a bracket in the title holds one of these catalogue numbers: "Album Name (ABC 12, 345 678-9)", "Album Name [Some Label abc4]"
+function hasNumber(title, numbers) {
+    const bare = s => s.toLowerCase().replace(/[^a-z\d]/g, ''), brackets = title.match(/[(\[][^)\]]*\d[^)\]]*/g) || [];
+    const mine = brackets.join().split(',').map(bare);
+    return numbers.split(',').map(bare).some(n => n.length > 2 && /\d{5}|[a-z].*\d|\d.*[a-z]/.test(n) && mine.some(m => m.endsWith(n)));
+}
+
 // The artist field of Discogs misses "Artist A & Artist B" and names spelled differently on the release, and "Volume 1" misses "Volume One".
 // So this searches all its text, with the plain number and without it. The names are compared as strictly as before
 async function searchDiscogsText(artist, album, va, onlyVarious, want, track) {
@@ -551,6 +562,9 @@ async function searchDiscogsText(artist, album, va, onlyVarious, want, track) {
         const items = await discogsItems('per_page=100&q=' + encodeURIComponent((va ? '' : artist + ' ') + t));
         const hit = pickDiscogs(items, artist, album, va, va, want);
         if (hit && hit.score >= EXACT_SCORE) return ifOnRelease(hit, track, discogsTracks);
+        // Discogs also searches the catalogue numbers. If the number in the title is right, the titles may differ
+        const own = items.find(x => x.url && hasNumber(album, x.numbers) && (va ? contains(norm(album), norm(x.album)) : shareArtist(x.artist, artist)));
+        if (own) return own;
         series = series || va && pickSeries(items, album);
         if (series) break;
     }

@@ -15,7 +15,7 @@ Downloaded covers can also be saved to the album folder as `cover.jpg`, if the f
 - Looks up a barcode in the album title first, so `Album Name 1993-012345678905` finds exactly that release (iTunes and Discogs)
 - Matching that tolerates common tag variations:
   - ignores edition and disc text, so `Album Name (2CD Deluxe) CD1` → `Album Name`
-  - ignores catalogue numbers, years and formats, so `Album Name (ABCD 121) (1997) [FLAC]` → `Album Name`
+  - ignores catalogue numbers, years and formats, so `Album Name (ABCD 121) (1997) [FLAC]` or `Album Name (abccd4)` → `Album Name`
   - ignores single, EP, vinyl and promo words, so `Title (CDS)` or `Title Vinyl` → `Title`
   - ignores `VA -` or the artist's name in front, so `VA - Album Name` → `Album Name`
   - keeps text that tells albums apart, such as `(Part 2)` or `(Live 1995)`
@@ -115,6 +115,8 @@ If no source has an exact match, the script searches Discogs in two more ways:
 
 - by the catalogue number in the album title, for example `Album Name (ABCD 121)` or `Album Name 1990-AB123 Single`
 - by all text on Discogs, which also finds artist names in another spelling and numbered series
+
+Discogs also knows the catalogue numbers of a release. So if the title in your tags has the right number in brackets, the rest of the title can differ. For example, `Album Name (ABC 12, 345 678-9)` or `Album Name [Some Label ABC 12]` finds exactly that edition. The artist must be the same.
 
 Discogs often has several copies of a release. Normal copies come before promos, test pressings and bootlegs, and square pictures before others. That usually avoids blank promo sleeves and photos of DVD cases or cassettes.
 

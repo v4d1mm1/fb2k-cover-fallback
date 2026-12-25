@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.14
+
+- More covers for albums with a catalogue number in brackets. Numbers in small or mixed letters are now recognised, so `Album Name (abccd4)` and `Album Name (Abcd012)` are searched as `Album Name`
+- If no website has that title, Discogs can find the release by its number, even if the titles differ. This also works for `Album Name (AB1)`, `Album Name [Some Label ABC 12]` and `Album Name (ABC 12, 345 678-9)`, and each edition gets its own cover. The artist must be the same. This needs a Discogs token
+- `Album Name (Part12)`, written without a space, no longer gets the cover of `Album Name`
+
+Albums that weren't found before are searched again 7 days after the last try. To do it right away, use *Search web again for this album*, or *Forget 'not found' albums* for all of them.
+
 ## 1.13
 
 - Fewer wrong covers for compilations. Many have the same title, so the track you're playing must now be on the release: its artist or its title. If it isn't, the next website is searched. Before, the same title was enough, even if it was an album by a single artist
