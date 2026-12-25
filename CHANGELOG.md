@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.15
+
+More covers, and fewer wrong ones. In a test with 1,300 random albums, v1.14 found a cover for 75% of them, and this version for 86%.
+
+- If nothing is found, Discogs is asked for releases with **the track you're playing**. The album title must still fit, but it can be written in another way. This needs a Discogs token. It finds:
+  - single tracks of a compilation, if the tag names the artist of the track
+  - releases by somebody else, such as a DJ or a remixer
+  - titles with more or fewer words: `Some Series II - Album Name` for `Album Name`, `Some Film Soundtrack` for `Some Film (Music From The Motion Picture)`
+  - small typing mistakes: `Albun Name` for `Album Name`
+- Fewer wrong covers: a title that is only similar (*closest match*) now counts only if the track you're playing is on that release. So does a title that says nothing, such as `Remixes` or `Greatest Hits`
+- `Album Name (Remixes)` no longer gets the cover of `Album Name`
+- More catalogue numbers are looked up on Discogs: titles that are only a number (`ABC012`) or end with one (`Some Label: ABC-012`), numbers without letters (`(01234 56789 2)`), and those of compilations. If the artist is spelled differently, the track you're playing confirms the release
+- Small differences in titles no longer matter: `The`, `and`, `&` and `'n'`, or `002` for `2`. `LP`, `CD`, `incl. Some Remix` and `(feat. Someone)` at the end are left out of the search. Backticks and curly apostrophes are searched as normal ones, because Discogs finds nothing otherwise
+- `Unknown Album`, `No title` and similar names are no longer searched
+
+Albums that weren't found before are searched again 7 days after the last try. To do it right away, use *Search web again for this album*, or *Forget 'not found' albums* for all of them. Covers that are already saved stay. To replace a wrong one, use *Search web again for this album*.
+
 ## 1.14
 
 - More covers for albums with a catalogue number in brackets. Numbers in small or mixed letters are now recognised, so `Album Name (abccd4)` and `Album Name (Abcd012)` are searched as `Album Name`

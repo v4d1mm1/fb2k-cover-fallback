@@ -18,13 +18,16 @@ Downloaded covers can also be saved to the album folder as `cover.jpg`, if the f
   - ignores catalogue numbers, years and formats, so `Album Name (ABCD 121) (1997) [FLAC]` or `Album Name (abccd4)` → `Album Name`
   - ignores single, EP, vinyl and promo words, so `Title (CDS)` or `Title Vinyl` → `Title`
   - ignores `VA -` or the artist's name in front, so `VA - Album Name` → `Album Name`
-  - keeps text that tells albums apart, such as `(Part 2)` or `(Live 1995)`
+  - ignores `LP`, `CD`, `incl. Some Remix` and `(feat. Someone)` at the end
+  - keeps text that tells albums apart, such as `(Part 2)`, `(Remixes)` or `(Live 1995)`
   - treats `Vol. 3`, `Volume Three` and `Vol III` as the same, and `Part 2` and `Pt. II` too
-  - uses a partial match only when no source has an exact one
-  - handles `- Disc 1`, `Disc Two`, `[CD2]`, `(Диск 1)`, a leading "The", diacritics, and `ae`, `oe`, `ue` for `æ`, `ä`, `ö`, `ü`
+  - uses a partial match only when no source has an exact one, and only if the track you play is on that release
+  - handles `- Disc 1`, `Disc Two`, `[CD2]`, `(Диск 1)`, diacritics, and `ae`, `oe`, `ue` for `æ`, `ä`, `ö`, `ü`
+  - ignores `The`, and treats `and`, `&` and `'n'` as the same, also `002` and `2`, or a backtick and an apostrophe
   - a single or an EP doesn't get the cover of a full album with the same name
   - compilations (Various Artists) are matched by album title, even if the *Album Artist* tag has the value twice. The track you play must be on the release, see [Compilations](#compilations)
   - tracks without an *Album Artist* tag get a second, compilation-only search
+- Finds many albums whose title or artist is written differently, with the help of the track you play (Discogs). See [The track you play](#the-track-you-play)
 - CD1 and CD2 of the same album share one download
 - Albums it couldn't find are remembered, and it searches again after 7 days (configurable)
 - Optional limit for the cache: if there are too many covers, the oldest ones are deleted (off by default)
@@ -89,7 +92,7 @@ The first website with an exact match wins. So the order decides which cover you
 
 To put Discogs first, right-click the panel → **Web sources → 3. Discogs → Move up**, then do it once more. Covers that are already saved stay. To replace one, use *Search web again for this album*.
 
-Two things don't depend on the order. A barcode in the album title is always looked up first, on iTunes and then on Discogs. The two extra searches on Discogs (see below) always come last.
+Two things don't depend on the order. A barcode in the album title is always looked up first, on iTunes and then on Discogs. The extra searches on Discogs (see below) always come last.
 
 ### Compilations
 
@@ -102,6 +105,26 @@ If the track isn't on the release, the script goes on with the next website. If 
 
 MusicBrainz results aren't checked this way.
 
+### The track you play
+
+The script never searches by track alone, because the same track is on many releases. But the track helps in two ways.
+
+**It confirms a release.** For most albums, the same artist and title are enough. The title of the track must be on the release if:
+
+- the album title is only similar, for example `Album Name` and `Album Name Live`
+- the album title says nothing, such as `Remixes`, `Untitled` or `Greatest Hits`
+
+**It finds releases under another title.** If no website has the album, Discogs is asked for all releases with this track by this artist, then for the track on a release with this title, whoever the artist is. The album title must still fit, but it may differ:
+
+| In your tags | On Discogs |
+|---|---|
+| *Some Band - Big Race Game* | *Various - Big Race Game* |
+| *Some Band - Some Series II - Album Name* | *Some Band - Album Name* |
+| *Some Band - Night Lights 09 (Mixed by Someone)* | *Someone - Night Lights 9* |
+| *Some Band - Albun Name* | *Some Band - Album Name* |
+
+The numbers must be the same, so `Vol. 5` never gets the cover of `Vol. 6`. If only one of the two titles says `Live` or `Remixes`, or if there's a typing mistake, the whole name of the track must be on the release, such as `Some Song (Some Remix)`. This needs a Discogs token.
+
 ### Discogs
 
 Discogs has the widest catalogue (budget compilations, regional releases, rarities) but its API requires a token:
@@ -111,12 +134,13 @@ Discogs has the widest catalogue (budget compilations, regional releases, rariti
 
 The token is stored in the panel properties and hidden in console messages. It isn't encrypted, so a layout or foobar2000 profile you share can contain it. To remove it first, choose **Set Discogs token…** again, empty the box and click OK.
 
-If no source has an exact match, the script searches Discogs in two more ways:
+If no source has an exact match, the script searches Discogs in three more ways:
 
-- by the catalogue number in the album title, for example `Album Name (ABCD 121)` or `Album Name 1990-AB123 Single`
+- by the catalogue number in the album title, for example `Album Name (ABCD 121)`, `Album Name 1990-AB123 Single` or just `ABCD121`
 - by all text on Discogs, which also finds artist names in another spelling and numbered series
+- by the track you play, but only if nothing else was found. See [The track you play](#the-track-you-play)
 
-Discogs also knows the catalogue numbers of a release. So if the title in your tags has the right number in brackets, the rest of the title can differ. For example, `Album Name (ABC 12, 345 678-9)` or `Album Name [Some Label ABC 12]` finds exactly that edition. The artist must be the same.
+Discogs also knows the catalogue numbers of a release. So if the title in your tags has the right number in brackets, the rest of the title can differ. For example, `Album Name (ABC 12, 345 678-9)` or `Album Name [Some Label ABC 12]` finds exactly that edition. The artist must be the same, or the track you play must be on it.
 
 Discogs often has several copies of a release. Normal copies come before promos, test pressings and bootlegs, and square pictures before others. That usually avoids blank promo sleeves and photos of DVD cases or cassettes.
 
@@ -135,11 +159,11 @@ Open **View → Console**. Every line from this script starts with `[WebCover]`:
 - `iTunes: "Artist - Album" for "Artist - Album"`: found, shows which result was used. The end of the line can say how:
   - *(barcode 012345678905)*: found by the barcode in the album title
   - *(closest match)*: only part of the name matched
-  - *(catalogue number ABCD 121)* or *(text search)*: found by one of the two extra Discogs searches
+  - *(catalogue number ABCD 121)*, *(text search)* or *(title and track)*: found by one of the extra Discogs searches
   - *(series)*: a numbered compilation that has more words in front on Discogs
 - `search incomplete, will try again`: a source was busy or offline, so the album is searched again after 10 minutes
 - `not found: Artist - Album`: no source had a match. Check the tags
-- `the playing track is not on "Various Artists - Album"`: a compilation with this title was found, but it's another one. See [Compilations](#compilations)
+- `the playing track is not on "Artist - Album"`: a release with this or a similar title was found, but it's another one. See [Compilations](#compilations) and [The track you play](#the-track-you-play)
 - `HTTP 401 …discogs…`: the Discogs token is wrong or was revoked
 - `download failed` / `cannot start curl`: check that `curl.exe` runs from a command prompt
 - `cover.jpg not saved, …`: the folder holds several albums, has too many tracks without an album tag, or isn't in the media library. The panel shows the cover anyway
