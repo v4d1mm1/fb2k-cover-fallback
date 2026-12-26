@@ -27,7 +27,8 @@ Downloaded covers can also be saved to the album folder as `cover.jpg`, if the f
   - a single or an EP doesn't get the cover of a full album with the same name
   - compilations (Various Artists) are matched by album title, even if the *Album Artist* tag has the value twice. The track you play must be on the release, see [Compilations](#compilations)
   - tracks without an *Album Artist* tag get a second, compilation-only search
-- Finds many albums whose title or artist is written differently, with the help of the track you play (Discogs). See [The track you play](#the-track-you-play)
+- Finds many albums whose title or artist is written differently, with the help of [the track you play](#the-track-you-play) (Discogs)
+- Finds albums with a useless title, such as `005` or `Unknown album (date and time)`, by [the whole track list](#the-whole-track-list) (Discogs)
 - CD1 and CD2 of the same album share one download
 - Albums it couldn't find are remembered, and it searches again after 7 days (configurable)
 - Optional limit for the cache: if there are too many covers, the oldest ones are deleted (off by default)
@@ -122,8 +123,24 @@ The script never searches by track alone, because the same track is on many rele
 | *Some Band - Some Series II - Album Name* | *Some Band - Album Name* |
 | *Some Band - Night Lights 09 (Mixed by Someone)* | *Someone - Night Lights 9* |
 | *Some Band - Albun Name* | *Some Band - Album Name* |
+| *Some Band - Album Name* | *Other Name - Album Name* |
 
-The numbers must be the same, so `Vol. 5` never gets the cover of `Vol. 6`. If only one of the two titles says `Live` or `Remixes`, or if there's a typing mistake, the whole name of the track must be on the release, such as `Some Song (Some Remix)`. This needs a Discogs token.
+The numbers must be the same, so `Vol. 5` never gets the cover of `Vol. 6`. If only one of the two titles says `Live` or `Remixes`, or if there's a typing mistake, the whole name of the track must be on the release, such as `Some Song (Some Name Remix)`. A different spelling is fine, for example `Some Song (Some Name Mix)`.
+
+If the release is by somebody else, the artist of the track must be on it too, unless the title is exactly the same. A track named like the album, or `Intro`, proves nothing then.
+
+All of this needs a Discogs token.
+
+### The whole track list
+
+If still nothing is found, the script compares the names of all tracks. It takes them from foobar2000's media library: the files in the same folder with the same album title. If at least 80% of them are on a release on Discogs, and it has about as many tracks, it's the right one, whatever the album title in your tags says.
+
+- At least four tracks need a real name, not `Track 1` or `Untitled`.
+- The release can have more tracks if your title says `CD2` or `Disc 1`.
+- For live recordings the title must fit as well, because many concerts have the same songs.
+- Files that aren't in the media library are skipped.
+
+This needs a Discogs token too.
 
 ### Discogs
 
@@ -134,11 +151,12 @@ Discogs has the widest catalogue (budget compilations, regional releases, rariti
 
 The token is stored in the panel properties and hidden in console messages. It isn't encrypted, so a layout or foobar2000 profile you share can contain it. To remove it first, choose **Set Discogs token…** again, empty the box and click OK.
 
-If no source has an exact match, the script searches Discogs in three more ways:
+If no source has an exact match, the script searches Discogs in four more ways:
 
 - by the catalogue number in the album title, for example `Album Name (ABCD 121)`, `Album Name 1990-AB123 Single` or just `ABCD121`
 - by all text on Discogs, which also finds artist names in another spelling and numbered series
 - by the track you play, but only if nothing else was found. See [The track you play](#the-track-you-play)
+- last of all, by [the whole track list](#the-whole-track-list)
 
 Discogs also knows the catalogue numbers of a release. So if the title in your tags has the right number in brackets, the rest of the title can differ. For example, `Album Name (ABC 12, 345 678-9)` or `Album Name [Some Label ABC 12]` finds exactly that edition. The artist must be the same, or the track you play must be on it.
 
@@ -160,7 +178,9 @@ Open **View → Console**. Every line from this script starts with `[WebCover]`:
   - *(barcode 012345678905)*: found by the barcode in the album title
   - *(closest match)*: only part of the name matched
   - *(catalogue number ABCD 121)*, *(text search)* or *(title and track)*: found by one of the extra Discogs searches
+  - *(track list, 10 of 10)*: 10 of the 10 track names are on this release, see [The whole track list](#the-whole-track-list)
   - *(series)*: a numbered compilation that has more words in front on Discogs
+- `comparing the track list of the album: 10 tracks …`: nothing else was found, so all tracks are compared
 - `search incomplete, will try again`: a source was busy or offline, so the album is searched again after 10 minutes
 - `not found: Artist - Album`: no source had a match. Check the tags
 - `the playing track is not on "Artist - Album"`: a release with this or a similar title was found, but it's another one. See [Compilations](#compilations) and [The track you play](#the-track-you-play)
@@ -178,6 +198,7 @@ If an album is not found, look at the exact artist and album in the `not found` 
 - Web searches use `Msxml2.ServerXMLHTTP.6.0` asynchronously.
 - Images are downloaded by `curl.exe` into the cache folder under ASCII-only file names (a hash of artist + album), so non-Latin paths are never passed on a command line. Image URLs are checked against a strict pattern before use.
 - The optional copy to the album folder uses `Scripting.FileSystemObject`, which handles Unicode paths. Before that, one search in the media library checks what the folder holds. This is done once per folder until foobar2000 is closed, and only if the option is on.
+- If an album isn't found, one search in the media library collects its track names. Nothing is read from the disk.
 - The cache limit deletes files one by one, only in the cache folder, and only if the name is 16 characters from 0-9 and a-f plus `.jpg`, like the script's own covers. Files that are read-only or in use stay.
 
 ## License

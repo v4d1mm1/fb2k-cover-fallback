@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.16
+
+More covers for albums that weren't found, mostly because the title in the tags is odd or wrong. Of 912 albums that v1.15 couldn't find in a test, this version finds 74.
+
+- **The whole track list**: if nearly all tracks of the album are on one release, it's the right one, whatever the album title in the tags says. This finds albums called `005`, abbreviations such as `A.N.`, or `Unknown album (date and time)` from a CD ripper. The files must be in foobar2000's media library, and at least four tracks need a real name. For live recordings the title must fit too
+- **The same title is enough**, whoever the artist is, if the track you're playing is on that release: `Some Band - Album Name` finds `Other Name - Album Name`
+- Remixes are recognised even if Discogs writes their name differently, such as `Some Song (Some Name Mix)` for `Some Song (Some Name Remix)`
+- Track names that old MP3 tags cut off after 30 characters are found too
+
+All of this needs a Discogs token, and it only runs if nothing else was found. For all other albums nothing changes.
+
+Albums that weren't found before are searched again 7 days after the last try. To do it right away, use *Search web again for this album*, or *Forget 'not found' albums* for all of them.
+
 ## 1.15
 
 More covers, and fewer wrong ones. In a test with 1,300 random albums, v1.14 found a cover for 75% of them, and this version for 86%.

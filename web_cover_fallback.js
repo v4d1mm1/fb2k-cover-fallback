@@ -24,7 +24,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.15' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.16' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -438,24 +438,37 @@ async function httpGetJson(url) {
 }
 
 // The playing track as [artist, title], without "04 ", "B1-" or "Artist - " in front of the title. Some compilations have "Various Artists" as the artist and "Artist / Title" as the title
-function trackOf(h) {
-    const [artist, name] = ['[%artist%]', '[%title%]'].map(x => tf(x, h).replace(/_+/g, ' ').trim()), all = name.replace(/^\W*(?:[a-d]\d{1,2}|0\d|\d{1,2}(?=\s*[-._)]\s))[-._)\s]+(?=\D)/i, '');
+function trackOf(h) { return splitTrack(tf('[%artist%]', h), tf('[%title%]', h)); }
+function splitTrack(by, tag) {
+    const [artist, name] = [by, tag].map(x => x.replace(/_+/g, ' ').trim()), all = name.replace(/^\W*(?:[a-d]\d{1,2}|0\d|\d{1,2}(?=\s*[-._)]\s))[-._)\s]+(?=\D)/i, '');
     const title = artist && all.toLowerCase().startsWith(artist.toLowerCase() + ' - ') ? all.slice(artist.length + 3) : all, both = isVarious(artist) && /^(.+?) [\/-] (.+)$/.exec(title);
     return both ? [both[1], both[2]] : [isVarious(artist) ? '' : artist, title];
 }
 function withoutBrackets(title) { return title.replace(/\s*[(\[].*$|\s+(?:feat|ft|featuring)\b.*$|\s+[-\u2013]\s[^-]*\b(?:mix|remix|edit|version|dub)$/i, '') || title; }
+const wholeWords = name => name.length === 30 ? name.replace(/\s+\S*$/, '') : name; // old MP3 tags hold only 30 characters, so the last word can be cut off
+const RE_NO_NAME = /^(?:(?:track|untitled|unknown|intro|outro|part|side)\b.*|.{0,2}|[\d ]*)$/; // after norm(): names that many tracks have
+const RE_MIX_WORDS = /\b(?:original|extended|(?:re)?mix(?:ed|es)?|rmx|version|edit|dub|vocal|radio|club|instrumental|album|single|short|long|full|main|inch|from|the|and|feat|with|for|by|vs|part|live)\b/g;
+
+// The name in the last bracket of "Track (Some Name Remix)", without the words that say nothing
+function remixer(title) { return norm((/[(\[]([^()[\]]*)[)\]]?\s*$/.exec(title) || ['', ''])[1]).replace(RE_MIX_WORDS, ' ').split(' ').filter(w => w.length > 2); }
+function sameRemixer(a, b) { return remixer(a).some(x => remixer(b).some(y => x === y || almost(x, y))); }
+
+// "Title Some Remix" is "Title (Some Remix)", and "01 Title" or "A1 - Title" is "Title". A title that is cut off can be longer there
+function sameTrack(mine, there) {
+    const text = s => norm(s).replace(/^[a-d]?\d\d? (?=\D)/, '').replace(/\brmx\b/g, 'remix');
+    return same(text(mine), text(there)) || same(text(withoutBrackets(mine)), text(withoutBrackets(there))) || /^.{28,30}$/.test(mine.trim()) && norm(there).startsWith(norm(mine));
+}
 
 // Many compilations have the same title, and so do albums by a single artist. So the playing track must be on the release: its artist or its title.
 // track: from trackOf(), or null for a normal album. trackList: gets [artists, titles] of the release
 async function ifOnRelease(hit, track, trackList) {
     if (!hit || !track) return hit;
-    const [artist, title, rule] = track, text = s => norm(s).replace(/^[a-d]?\d\d? (?=\D)/, '').replace(/\brmx\b/g, 'remix'); // not "01 Title", "A1 - Title"
-    const isSame = (a, b) => same(text(a), text(b)) || same(text(withoutBrackets(a)), text(withoutBrackets(b))); // "Title Some Remix" is "Title (Some Remix)"
+    const [artist, title, rule] = track;
     const mine = [artist].concat(artist.split(RE_GUEST), artist.split(RE_ARTISTS)).map(norm);
     if (!rule && (' ' + norm(hit.album) + ' ').includes(' ' + mine[0] + ' ')) return hit; // the series name as the artist
     const [artists, titles] = await trackList(Number(hit.id));
     const byArtist = artists.filter(Boolean).map(norm).some(n => mine.some(a => same(a, n) || contains(a, n) || almost(a, n)));
-    const byTitle = titles.filter(Boolean).some(x => isSame(title, x) || /^.{28,30}$/.test(title.trim()) && norm(x).startsWith(norm(title))); // old MP3 tags hold 30 characters
+    const byTitle = titles.filter(Boolean).some(x => sameTrack(title, x));
     if (rule === 'both' ? byArtist && byTitle : byTitle || !rule && byArtist) return hit;
     log('the playing track is not on "' + hit.artist + ' - ' + hit.album + '"');
     return null;
@@ -582,15 +595,17 @@ async function searchDiscogsText(artist, album, va, onlyVarious, want, track, te
     return ifOnRelease(series, track, discogsTracks);
 }
 
-async function discogsTracks(id) {
+async function discogsTracks(id) { // the third value is the number of tracks
     const r = await httpGetJson('https://api.discogs.com/releases/' + id + '?token=' + encodeURIComponent(discogsToken()));
+    let count = 0;
     const names = [], titles = [], add = t => {
+        if (t.type_ === 'track') count++;
         titles.push(...(t.title || '').split(' = ')); // two languages
         for (const a of (t.artists || []).concat(t.extraartists || [])) names.push(a.name, a.anv);
         (t.sub_tracks || []).forEach(add);
     };
     [{ artists: r && r.artists }].concat(r && r.tracklist || []).forEach(add); // the usual name of the artist too, not only "Some Nam*"
-    return [names.filter(n => n && !isVarious(n)).map(n => n.replace(/\s*\(\d+\)$/, '').replace(/^(.*), The$/, '$1')), titles]; // "Name (2)", "Name, The"
+    return [names.filter(n => n && !isVarious(n)).map(n => n.replace(/\s*\(\d+\)$/, '').replace(/^(.*), The$/, '$1')), titles, count]; // "Name (2)", "Name, The"
 }
 
 // Discogs can have more words in front: "Magazine Name Series Name Vol. 5" for "Series Name Vol. 5".
@@ -726,11 +741,15 @@ function titleFits(x, { album, numbered, whole, cut }) {
     return !whole && !general(want) && [got, digits(simplify(x.album))].some(t => contains(t, want) && !general(t) && !(t.length > want.length && same(want, norm(x.artist))) && (!numbers(mine) || number(t) === number(mine) || numbers(want) === numbers(mine) && (' ' + t).includes(' ' + want + ' '))) ? near : 0;
 }
 
+const RE_TAKE = /\b(?:live|unplugged|acoustic|instrumentals?)\b|@/i; // not the recordings of the normal album
+
 // Which release has the playing track and one of these titles? Discogs is asked for the track by this artist, then for the track on a release
 // with this title, whoever the artist is. Often the artist there is another one, or it's a compilation
 async function searchDiscogsTrack(artist, s, track, texts) {
     const bare = withoutBrackets(track[1]), by = firstArtist(track[0] || (isVarious(artist) ? '' : artist)), [forms, ask] = otherTitles(artist, s.text, s.title), seen = [], named = forms.some(f => same(norm(f.album), norm(bare)));
     const version = t => /\b(?:live|remix(?:es|ed)?|rmx|mixes|demos?|unplugged|acoustic|instrumentals?|bootleg)\b/i.test(t), own = x => !isVarious(x.artist) && shareArtist(x.artist, artist + ', ' + track[0]);
+    // With exactly this title the track is enough, whoever the artist is. But not if its name says nothing or is nearly the title ("Masters Of X" and "Master Of X"), and not for concerts
+    const proof = !RE_NO_NAME.test(norm(bare)) && !RE_TAKE.test(s.title) && !forms.some(f => (norm(bare) + ' ').startsWith(norm(f.album) + ' ') || almost(norm(f.album), norm(bare)));
     const ownMix = norm(track[1]).startsWith(norm(s.title)) && !same(norm(s.title), norm(bare)); // the album itself is called "Track (Some Mix)" or "Track (Some M"
     const fitting = items => items.map(x => {
         const form = forms.find(f => titleFits(x, f) === 2) || forms.find(f => titleFits(x, f)), fit = form && titleFits(x, form), there = version(x.album);
@@ -740,7 +759,7 @@ async function searchDiscogsTrack(artist, s, track, texts) {
     const questions = [by && 'q=' + encodeURIComponent(by), norm(ask).length > 1 && 'release_title=' + encodeURIComponent(ask)].filter(Boolean);
     for (const q of questions) {
         const find = async name => {
-            const items = await discogsItems('per_page=100&' + q + '&track=' + encodeURIComponent(name)), more = items.filter(x => x.url && !(s.small && x.kind === 'big') && !seen.some(y => y.id === x.id));
+            const items = await discogsItems('per_page=100&' + q + '&track=' + encodeURIComponent(name === track[1] ? wholeWords(name) : name)), more = items.filter(x => x.url && !(s.small && x.kind === 'big') && !seen.some(y => y.id === x.id));
             return [more, items.length];
         };
         const [items, count] = await find(bare), hits = fitting(items);
@@ -748,9 +767,15 @@ async function searchDiscogsTrack(artist, s, track, texts) {
         const mix = bare !== track[1] && (count > 99 || hits.length > 1 || hits.some(h => h.needsMix)) ? (await find(track[1]))[0] : [];
         const best = fitting(mix).concat(hits.filter(h => !h.needsMix && !mix.some(x => x.id === h.x.id)));
         for (const { x, sure } of best.slice(0, 3)) {
-            const rule = sure > 2 || sure === 2 && !named && by && q === questions[0] ? 'title' : sure === 2 && isVarious(artist) && !named ? '' : 'both'; // a compilation with exactly this title: as in every search. A title track proves nothing
+            const rare = norm(x.album).includes(' ') && norm(x.album).replace(RE_SAYS_NOTHING, '').length > 4; // two words that say something
+            const rule = sure > 2 || sure === 2 && !named && by && q === questions[0] ? 'title' : sure === 2 && isVarious(artist) && !named ? '' : sure === 2 && proof && rare ? 'title' : 'both'; // a compilation with exactly this title: as in every search. A title track proves nothing
             // The words of the track can be spread over several tracks, so for a title that says nothing the list is read
             if (sure === 4 && norm(s.text).replace(RE_SAYS_NOTHING, '') || await ifOnRelease(x, [track[0], track[1], rule], discogsTracks)) return x;
+        }
+        // "Track (Some Remix)" can be "Track (Some Mix)" there, or its name is cut off or spelled differently. So the track lists are read
+        for (const { x } of remixer(track[1]).length ? hits.filter(h => h.needsMix && !mix.some(x => x.id === h.x.id)).slice(0, 3) : []) {
+            const [, titles] = await discogsTracks(Number(x.id));
+            if (titles.some(t => same(norm(withoutBrackets(t)), norm(bare)) && sameRemixer(track[1], t)) && (own(x) || await ifOnRelease(x, [track[0], track[1], 'both'], discogsTracks))) return x;
         }
         seen.push(...items, ...mix);
     }
@@ -763,11 +788,42 @@ async function searchDiscogsTrack(artist, s, track, texts) {
     return null;
 }
 
+const RE_RIPPED = /[(\[]\d+\D\d+\D\d+ \d+:\d\d:\d\d(?: [AP]M)?[)\]]\s*$/i; // "Unknown album (date and time)" by a CD ripper
+
+// The last chance: nearly all tracks of the album on one release prove more than any title. Discogs is asked for the three longest names,
+// and the best releases are compared with the whole list. tracks: from albumTracks()
+async function searchDiscogsList(artist, album, tracks) {
+    const names = new Map(), found = new Map(), mix = t => /mix\b|\b(?:rmx|edit|version|dub)\b/i.test(t) && remixer(t).length > 0;
+    for (const [by, title] of tracks) {
+        const who = firstArtist(by || (isVarious(artist) ? '' : artist)), bare = withoutBrackets(title), key = norm(bare);
+        if (who && !RE_NO_NAME.test(key) && !names.has(key)) names.set(key, [title, 'per_page=100&q=' + encodeURIComponent(who) + '&track=' + encodeURIComponent(bare === title ? wholeWords(bare) : bare)]);
+    }
+    const size = new Set(tracks.map(t => t[1].toLowerCase())).size; // the album can be in the folder twice
+    if (names.size < 4 || names.size > 100) return null; // a hundred: comparing takes too long, and it's no album
+    for (const key of [...names.keys()].sort((a, b) => b.length - a.length).slice(0, 3)) {
+        const items = await discogsItems(names.get(key)[1]); // the fewer releases have this name, the more it says
+        for (const x of items) found.set(x.id, [x, (found.has(x.id) ? found.get(x.id)[1] : 0) + 1 / items.length]);
+    }
+    // A concert often has the songs of an album or of another concert, so there the title must fit too
+    const take = RE_TAKE.test(album), words = norm(album).split(' '), near = x => norm(x.album).split(' ').filter(w => words.includes(w)).length;
+    const fits = x => take === RE_TAKE.test(x.album) && (!take || norm(album).replace(RE_SAYS_NOTHING, '').length > 2 && contains(norm(album), norm(x.album)));
+    for (const [x] of [...found.values()].filter(([x]) => x.url && fits(x)).sort((a, b) => b[1] - a[1] || near(b[0]) - near(a[0])).slice(0, 3)) {
+        const [, titles, count] = await discogsTracks(Number(x.id)), remixes = /mix/i.test(x.album);
+        // The same names can be other recordings: "Track (Live)" on a collection of B-sides, or the album of the remixes
+        const isSame = (a, b) => sameTrack(a, b) && (take || RE_TAKE.test(a) === RE_TAKE.test(b)) && (sameRemixer(a, b) || !mix(a) && !(remixes && mix(b)));
+        const on = [...names.values()].filter(([title]) => titles.some(t => isSame(title, t))).length;
+        // About as many tracks, or "Title CD2" is a part of it
+        if (on >= 0.8 * names.size && count >= 0.6 * size && (count <= 1.5 * size + 1 || on >= names.size - 1 && RE_DISC_ANY.test(album) && count <= 4 * size)) return [x, on + ' of ' + names.size];
+    }
+    return null;
+}
+
 // A barcode in the title is looked up first. Then the first exact match wins. A partial match is used only if no source has an exact one.
 // Returns image URLs in the order to try them.
 // noAlbumArtistTag: %album artist% fell back to the track artist, so the album may be a compilation
 // track: the playing track from trackOf(). It tells whether a compilation is the right one
-async function findCover(artist, album, noAlbumArtistTag, track) {
+// getTracks: returns all tracks of the album, only called if nothing else is found
+async function findCover(artist, album, noAlbumArtistTag, track, getTracks) {
     const va = isVarious(artist);
     const s = shortTitle(album, artist), want = isShortened(s) ? s : null;
     const number = !props.discogs ? '' : catalogNumber(album) || (/(?:^|[\s:|\/])([A-Z]{2,}[A-Z\d]*[ .-]?\d{2,}(?:-\d+)?[A-Z]{0,4})\W*$/.exec(s.text) || ['', ''])[1], code = barcode(album);
@@ -787,6 +843,11 @@ async function findCover(artist, album, noAlbumArtistTag, track) {
         log(name + ': "' + hit.artist + ' - ' + hit.album + '" for "' + artist + ' - ' + album + '"' + note);
         return hit.url;
     };
+    const byList = async () => {
+        const list = getTracks && props.discogs && discogsToken() && await searchDiscogsList(artist, s.title, getTracks());
+        return list ? [use('Discogs', list[0], ' (track list, ' + list[1] + ')')] : [];
+    };
+    if (RE_RIPPED.test(s.title)) return byList(); // there is nothing else to search for
     const exact = code && await searchBarcode(artist, s.title, code);
     if (exact) return [use(exact[0], exact[1], ' (barcode ' + code + ')')];
     let backup = null;
@@ -815,7 +876,8 @@ async function findCover(artist, album, noAlbumArtistTag, track) {
     if (backup) return [use(backup[0], backup[1], ' (closest match)')];
     if (!playing || !playing[1] || netErrors !== errors || !props.discogs || !discogsToken()) return [];
     const other = await searchDiscogsTrack(artist, s, playing, texts);
-    return other ? [use('Discogs', other, ' (title and track)')] : [];
+    if (other) return [use('Discogs', other, ' (title and track)')];
+    return netErrors === errors ? byList() : [];
 }
 
 // URL goes into a command line, so only plain https URLs are allowed
@@ -851,11 +913,11 @@ function download(url, key) {
 }
 
 // One lookup per album at a time, even if several tracks ask for it
-function fetchToCache(artist, album, key, noAlbumArtistTag, track) {
+function fetchToCache(artist, album, key, noAlbumArtistTag, track, getTracks) {
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
         const errorsBefore = netErrors;
-        const urls = await findCover(artist, album, noAlbumArtistTag, track);
+        const urls = await findCover(artist, album, noAlbumArtistTag, track, getTracks);
         paused.delete(key);
         if (!urls.length && netErrors > errorsBefore) {
             log('search incomplete, will try again later: ' + artist + ' - ' + album);
@@ -891,6 +953,20 @@ async function loadImage(path) {
     } catch (e) { return null; }
 }
 
+// All files of this folder that are in the media library. Nothing is read from the disk
+function folderTracks(h, dir) { return fb.IsMetadbInMediaLibrary(h) && fb.GetQueryItems(fb.GetLibraryItems(), '"$directory_path(%path%)" IS "' + dir + '"'); }
+
+// All tracks of the album as [artist, title]: the files in the same folder with the same album title
+function albumTracks(h) {
+    try {
+        const start = Date.now(), album = tf('[%album%]', h), files = folderTracks(h, fso.GetParentFolderName(h.Path));
+        const [albums, artists, titles] = ['[%album%]', '[%artist%]', '[%title%]'].map(x => files ? fb.TitleFormat(x).EvalWithMetadbs(files) : []);
+        const tracks = titles.map((t, i) => splitTrack(artists[i], t)).filter((t, i) => albums[i].trim() === album);
+        log('comparing the track list of the album: ' + tracks.length + ' tracks in the media library (' + (Date.now() - start) + ' ms)');
+        return tracks;
+    } catch (e) { log('cannot read the tracks of the album: ' + e.message); return []; }
+}
+
 // foobar2000 shows a cover.jpg for every track in its folder, so it is saved only if the folder holds a single album.
 // If in doubt it is not saved: the panel shows the cover from the cache anyway.
 const oneAlbum = new Map(); // folder -> true or false, until foobar2000 is closed
@@ -898,8 +974,7 @@ const oneAlbum = new Map(); // folder -> true or false, until foobar2000 is clos
 function isOneAlbumFolder(h, dir) {
     if (oneAlbum.has(dir)) return oneAlbum.get(dir);
     const start = Date.now();
-    const tracks = fb.IsMetadbInMediaLibrary(h) &&
-        fb.GetQueryItems(fb.GetLibraryItems(), '"$directory_path(%path%)" IS "' + dir + '"');
+    const tracks = folderTracks(h, dir);
     const titles = tracks ? fb.TitleFormat('[%album%]').EvalWithMetadbs(tracks) : [];
     if (!titles.length) { // not remembered, the library may still be loading
         log('cover.jpg not saved, the folder is not in the media library: ' + dir);
@@ -982,7 +1057,7 @@ async function show(h, forceWeb) {
 
     const artist = uniqueArtists(tf('[%album artist%]', h) || tf('[%artist%]', h)); // the album artist tag can hold only a space
     const album = tf('[%album%]', h);
-    if (!album || /^\W*(?:unknown (?:album|title)|no title|n\/a)\W*$|[(\[]\d+\D\d+\D\d+ \d+:\d\d:\d\d(?: [AP]M)?[)\]]$/i.test(album.trim())) { setImage(null, 'No cover'); return; } // nothing to search for
+    if (!album || /^\W*(?:unknown (?:album|title)|no title|n\/a)\W*$/i.test(album.trim())) { setImage(null, 'No cover'); return; } // nothing to search for
     const key = cacheKey(artist, album);
     const cached = cachePath(key);
 
@@ -998,7 +1073,7 @@ async function show(h, forceWeb) {
     if (enabledSources().length) setImage(null, 'Searching web\u2026');
     else { setImage(null, 'No cover (web sources off)'); return; }
 
-    const result = await fetchToCache(artist, album, key, !tf('$meta(album artist)', h), trackOf(h));
+    const result = await fetchToCache(artist, album, key, !tf('$meta(album artist)', h), trackOf(h), () => albumTracks(h));
     if (result === 'ok') maybeSaveToFolder(h, cached); // even if the user has moved on
     if (my !== gen) return;
 
