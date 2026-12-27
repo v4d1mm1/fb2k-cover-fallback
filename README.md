@@ -181,11 +181,14 @@ Open **View → Console**. Every line from this script starts with `[WebCover]`:
   - *(track list, 10 of 10)*: 10 of the 10 track names are on this release, see [The whole track list](#the-whole-track-list)
   - *(series)*: a numbered compilation that has more words in front on Discogs
 - `comparing the track list of the album: 10 tracks …`: nothing else was found, so all tracks are compared
-- `search incomplete, will try again`: a source was busy or offline, so the album is searched again after 10 minutes
+- `a website was busy, searching once more`: nobody else has the cover, so the search is repeated after 3 seconds
+- `too many requests, … gets a break of 30 seconds`: this website limits how often it can be asked. The other ones are used as usual
+- `search incomplete, will try again`: a source was busy or offline, or a picture couldn't be loaded, so the album is searched again with the next track, after a minute at the earliest
 - `not found: Artist - Album`: no source had a match. Check the tags
 - `the playing track is not on "Artist - Album"`: a release with this or a similar title was found, but it's another one. See [Compilations](#compilations) and [The track you play](#the-track-you-play)
 - `HTTP 401 …discogs…`: the Discogs token is wrong or was revoked
-- `download failed` / `cannot start curl`: check that `curl.exe` runs from a command prompt
+- `download failed` / `not a picture`: the picture couldn't be loaded, or the website sent something else, such as a login page. This website gets a break of 30 seconds, and the next one is asked
+- `cannot start curl`, or every download fails: check that `curl.exe` runs from a command prompt
 - `cover.jpg not saved, …`: the folder holds several albums, has too many tracks without an album tag, or isn't in the media library. The panel shows the cover anyway
 - `cannot delete …`: the old cover is in use, so it can't be replaced. Close foobar2000 and delete the file named in that line
 - `cache: 5003 covers, limit 5000` and `deleted …`: the cache limit is on, and these files were deleted because there were too many

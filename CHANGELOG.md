@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.17
+
+After a problem with a website or your internet connection, covers come sooner.
+
+- If a website was busy or offline, or a picture couldn't be downloaded, the album is left alone for 1 minute instead of 10. So it's usually searched again with the next track
+- If a website doesn't answer, the next one is asked after 5 seconds instead of 15
+- If a website is busy, the next one is asked at once. Before, the script asked the same website twice more. If nobody else has the cover, the search is repeated once after 3 seconds
+- If a website refuses because of too many requests, it isn't asked for 30 seconds, for any album. An album that isn't found because of that is searched again later, and no longer counts as *not found* for 7 days
+- **If a picture can't be loaded, the next website is asked.** Before, the panel showed *Download failed*, even if another website had the cover. A title that's only similar doesn't count in this case, so you don't get a wrong cover because of a short problem
+- If a picture server doesn't answer, the script gives up after 5 seconds instead of 30
+- Fixed: if a website sent something else instead of the picture, such as a login page, and you changed tracks at that moment, it could be saved as `cover.jpg` in the album folder. This was only possible with *Save downloaded covers to album folder*
+
 ## 1.16
 
 More covers for albums that weren't found, mostly because the title in the tags is odd or wrong. Of 912 albums that v1.15 couldn't find in a test, this version finds 74.

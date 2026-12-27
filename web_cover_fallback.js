@@ -24,7 +24,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.16' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.17' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -46,9 +46,10 @@ function setProp(k, v) { props[k] = v; window.SetProperty(PROP[k][0], v); }
 
 // ---------- constants ----------
 const UA = 'foobar2000-WebCoverFallback/1.12';
-const HTTP_TIMEOUT_MS = 15000;
+const HTTP_TIMEOUT_MS = 5000;
 const DOWNLOAD_TIMEOUT_MS = 40000;
-const PAUSE_MS = 600000; // after a failed search or download, leave the album alone for 10 minutes
+const PAUSE_MS = 60000; // after a failed search or download, leave the album alone for a minute
+const BREAK_MS = 30000; // after "too many requests" or a picture that can't be loaded, don't ask this website for 30 seconds
 const EXACT_SCORE = 4; // see score(): artist and album both match
 const MIN_SCORE = 3;   // one of them matches, the other is contained. Used only if no source has an exact match
 const BIG_RELEASE = 10; // tracks. A single or an EP is smaller
@@ -423,18 +424,31 @@ function httpGet(url) {
 }
 
 let netErrors = 0; // searches that got no answer; such an album must not be remembered as "not found"
+let busy = 0;      // answers "I'm busy" (5xx), usually over in a moment
+let refused = 0;   // iTunes: too many requests. The search goes on, but the album must not be remembered as "not found" either
+let failedPictures = 0; // the album exists, but its picture could not be loaded
+const breaks = new Map(); // website -> until when no album asks it, because it got too many requests or its picture could not be loaded
 
-// JSON or null. A busy server (429, 5xx) gets two more tries.
+// Every website says "too many requests" in its own way: Discogs with 429, iTunes with 403, MusicBrainz with 503, Deezer with a message in a normal answer
+function tooMany(url, r) {
+    return r.status === 429 || r.status === 403 && url.includes('//itunes.') || r.status === 503 && url.includes('//musicbrainz.') || /quota/i.test(r.json && r.json.error && r.json.error.message);
+}
+
+function giveBreak(site, why) {
+    log(why + ', ' + WEBSITES[site][0] + ' gets a break of 30 seconds');
+    breaks.set(site, Date.now() + BREAK_MS);
+}
+
+// JSON or null. After any failure the next website is asked at once
 async function httpGetJson(url) {
-    for (let attempt = 1; ; attempt++) {
-        const r = await httpGet(url);
-        if (r.json) return r.json;
-        const busy = r.status === 429 || r.status >= 500;
-        if (busy && attempt < 3) { await sleep(1500 * attempt); continue; }
-        if (r.status) log('HTTP ' + r.status + ': ' + redact(url));
-        if (busy || !r.status) netErrors++;
-        return null;
-    }
+    const site = /itunes|deezer|discogs|musicbrainz/.exec(url)[0], r = Date.now() < breaks.get(site) ? null : await httpGet(url), limit = !r || tooMany(url, r);
+    if (r && limit) giveBreak(site, 'too many requests');
+    if (limit) { if (url.includes('//itunes.')) refused++; else netErrors++; return null; }
+    if (r.json) return r.json;
+    if (r.status) log('HTTP ' + r.status + ': ' + redact(url));
+    if (!r.status || r.status >= 500) netErrors++;
+    if (r.status >= 500) busy++;
+    return null;
 }
 
 // The playing track as [artist, title], without "04 ", "B1-" or "Artist - " in front of the title. Some compilations have "Various Artists" as the artist and "Artist / Title" as the title
@@ -819,11 +833,12 @@ async function searchDiscogsList(artist, album, tracks) {
 }
 
 // A barcode in the title is looked up first. Then the first exact match wins. A partial match is used only if no source has an exact one.
-// Returns image URLs in the order to try them.
+// If a picture can't be loaded, the search goes on. Returns true as soon as one was loaded.
 // noAlbumArtistTag: %album artist% fell back to the track artist, so the album may be a compilation
 // track: the playing track from trackOf(). It tells whether a compilation is the right one
 // getTracks: returns all tracks of the album, only called if nothing else is found
-async function findCover(artist, album, noAlbumArtistTag, track, getTracks) {
+// first: the search is repeated if a website is busy, so a title that is only similar has to wait
+async function findCover(artist, album, noAlbumArtistTag, track, getTracks, load, first) {
     const va = isVarious(artist);
     const s = shortTitle(album, artist), want = isShortened(s) ? s : null;
     const number = !props.discogs ? '' : catalogNumber(album) || (/(?:^|[\s:|\/])([A-Z]{2,}[A-Z\d]*[ .-]?\d{2,}(?:-\d+)?[A-Z]{0,4})\W*$/.exec(s.text) || ['', ''])[1], code = barcode(album);
@@ -836,20 +851,22 @@ async function findCover(artist, album, noAlbumArtistTag, track, getTracks) {
     // Its title proves nothing if the track is named like the album, or if this can be a normal album. Then only the artist counts
     const playing = track, named = track && [album, short].some(t => same(norm(withoutBrackets(track[1])), norm(t)));
     const proof = playing && playing[1] && !named && (/[a-z]/.test(norm(album)) && !norm(album).replace(RE_SAYS_NOTHING, '') || RE_LABEL.test(norm(album))) ? [playing[0], playing[1], 'title'] : null;
-    const errors = netErrors;
+    const errors = netErrors, busyBefore = busy, failedBefore = failedPictures;
     if (track && !va && proof) track = [track[0], track[1], 'both'];
     else if (track && (!va || named)) track = [track[0], ''];
-    const use = (name, hit, note) => {
+    const use = async (name, hit, note) => {
         log(name + ': "' + hit.artist + ' - ' + hit.album + '" for "' + artist + ' - ' + album + '"' + note);
-        return hit.url;
+        const ok = await load(hit.url);
+        if (!ok) { failedPictures++; giveBreak(name.toLowerCase(), 'picture not loaded'); }
+        return ok;
     };
     const byList = async () => {
         const list = getTracks && props.discogs && discogsToken() && await searchDiscogsList(artist, s.title, getTracks());
-        return list ? [use('Discogs', list[0], ' (track list, ' + list[1] + ')')] : [];
+        return !!list && use('Discogs', list[0], ' (track list, ' + list[1] + ')');
     };
     if (RE_RIPPED.test(s.title)) return byList(); // there is nothing else to search for
     const exact = code && await searchBarcode(artist, s.title, code);
-    if (exact) return [use(exact[0], exact[1], ' (barcode ' + code + ')')];
+    if (exact && await use(exact[0], exact[1], ' (barcode ' + code + ')')) return true;
     let backup = null;
     search: for (const [title, passVa, onlyVarious] of passes) {
         const shortened = title !== album;
@@ -857,7 +874,10 @@ async function findCover(artist, album, noAlbumArtistTag, track, getTracks) {
         for (const [name, fn] of sources) {
             const hit = await fn(artist, title, passVa, onlyVarious, want, passVa ? track : proof);
             if (!hit) continue;
-            if (!shortened && hit.score >= EXACT_SCORE) return [use(name, hit, '')].concat(backup ? [backup[1].url] : []);
+            if (!shortened && hit.score >= EXACT_SCORE) {
+                if (await use(name, hit, '')) return true;
+                continue;
+            }
             if (backup || TRACK_LISTS[name] && !passVa && !same(norm(shortTitle(hit.album, hit.artist).text), norm(album)) && playing && playing[1] && !await ifOnRelease(hit, [playing[0], playing[1], 'title'], TRACK_LISTS[name])) continue;
             backup = [name, hit];
             if (shortened) break search;
@@ -865,19 +885,20 @@ async function findCover(artist, album, noAlbumArtistTag, track, getTracks) {
     }
     // The catalogue number is safer than a title that is only similar
     const hit = number && await searchDiscogsNumber(artist, number, playing);
-    if (hit) return [use('Discogs', hit, ' (catalogue number ' + number + ')')].concat(backup ? [backup[1].url] : []);
+    if (hit && await use('Discogs', hit, ' (catalogue number ' + number + ')')) return true;
     const texts = []; // all releases that the text search returns
     if (props.discogs && discogsToken()) {
         for (const [, passVa, onlyVarious] of passes.filter(p => p[0] === album)) {
             const wide = await searchDiscogsText(artist, album, passVa, onlyVarious, want, passVa ? track : proof, texts);
-            if (wide && !(wide.series && backup)) return [use('Discogs', wide, wide.series ? ' (series)' : ' (text search)')].concat(backup ? [backup[1].url] : []);
+            if (wide && !(wide.series && backup) && await use('Discogs', wide, wide.series ? ' (series)' : ' (text search)')) return true;
         }
     }
-    if (backup) return [use(backup[0], backup[1], ' (closest match)')];
-    if (!playing || !playing[1] || netErrors !== errors || !props.discogs || !discogsToken()) return [];
+    // If the picture of the right title could not be loaded, a title that is only similar would be the wrong cover
+    if (backup && failedPictures === failedBefore && !(first && busy > busyBefore) && await use(backup[0], backup[1], ' (closest match)')) return true;
+    if (!playing || !playing[1] || netErrors !== errors || !props.discogs || !discogsToken()) return false;
     const other = await searchDiscogsTrack(artist, s, playing, texts);
-    if (other) return [use('Discogs', other, ' (title and track)')];
-    return netErrors === errors ? byList() : [];
+    if (other && await use('Discogs', other, ' (title and track)')) return true;
+    return netErrors === errors && byList();
 }
 
 // URL goes into a command line, so only plain https URLs are allowed
@@ -894,19 +915,24 @@ function download(url, key) {
             catch (e) { log('cannot delete ' + p + ': ' + e.message); }
         }
 
-        const inner = 'cd /d "' + CACHE_DIR + '" && curl.exe -sSfL --max-time 30 -A "' + UA + '" -o ' + part +
-            ' "' + url + '" && move /y ' + part + ' ' + jpg + ' >nul || type nul > ' + fail;
+        const inner = 'cd /d "' + CACHE_DIR + '" && curl.exe -sSfL --connect-timeout 5 --speed-time 5 --speed-limit 1 --max-time 30 -A "' + UA + '" -o ' + part +
+            ' "' + url + '" && move /y ' + part + ' ' + jpg + ' >nul || (del ' + part + ' 2>nul & type nul > ' + fail + ')';
         try { shell.Run('cmd /c "' + inner + '"', 0, false); }
         catch (e) { log('cannot start curl: ' + e.message); resolve(false); return; }
 
         const t0 = Date.now();
-        const timer = setInterval(() => {
-            const done = fso.FileExists(jpgPath);
+        const timer = setInterval(async () => {
+            let done = fso.FileExists(jpgPath);
             const failed = fso.FileExists(failPath);
             if (!done && !failed && Date.now() - t0 < DOWNLOAD_TIMEOUT_MS) return;
             clearInterval(timer);
             if (failed) { try { fso.DeleteFile(failPath, true); } catch (e) { } log('download failed: ' + url); }
             else if (!done) log('download timed out: ' + url);
+            else if (!await loadImage(jpgPath)) { // such as a login page
+                done = false;
+                log('not a picture: ' + url);
+                try { fso.DeleteFile(jpgPath, true); } catch (e) { }
+            }
             resolve(done);
         }, 200);
     });
@@ -916,19 +942,25 @@ function download(url, key) {
 function fetchToCache(artist, album, key, noAlbumArtistTag, track, getTracks) {
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
-        const errorsBefore = netErrors;
-        const urls = await findCover(artist, album, noAlbumArtistTag, track, getTracks);
+        const failures = () => netErrors + refused, busyBefore = busy, failedBefore = failedPictures, lost = () => failedPictures > failedBefore;
+        const search = first => findCover(artist, album, noAlbumArtistTag, track, getTracks, url => download(url, key), first);
+        let before = failures(), found = await search(true);
+        if (!found && !lost() && busy > busyBefore) { // nobody else has the cover
+            log('a website was busy, searching once more: ' + artist + ' - ' + album);
+            await sleep(3000);
+            before = failures();
+            found = await search();
+        }
         paused.delete(key);
-        if (!urls.length && netErrors > errorsBefore) {
+        if ((found || lost()) && misses[key]) { delete misses[key]; saveMisses(); }
+        if (found) return 'ok';
+        if (lost() || failures() > before) { // not remembered as a miss
             log('search incomplete, will try again later: ' + artist + ' - ' + album);
             paused.set(key, Date.now());
-            return 'offline';
+            return lost() ? 'fail' : 'offline';
         }
-        if (!urls.length) { misses[key] = Date.now(); saveMisses(); log('not found: ' + artist + ' - ' + album); return 'miss'; }
-        if (misses[key]) { delete misses[key]; saveMisses(); }
-        for (const url of urls) if (await download(url, key)) return 'ok';
-        paused.set(key, Date.now()); // a network failure is not remembered as a miss
-        return 'fail';
+        misses[key] = Date.now(); saveMisses(); log('not found: ' + artist + ' - ' + album);
+        return 'miss';
     })();
     inflight.set(key, p);
     p.then(() => inflight.delete(key), () => inflight.delete(key));
@@ -1083,12 +1115,7 @@ async function show(h, forceWeb) {
 
     const img = await loadImage(cached);
     if (my !== gen) return;
-    if (!img) {
-        try { fso.DeleteFile(cached, true); } catch (e) { }
-        setImage(null, 'Downloaded file is not an image');
-        return;
-    }
-    setImage(img, '');
+    setImage(img, img ? '' : 'No cover');
 }
 
 // ---------- UI ----------
@@ -1158,7 +1185,7 @@ function on_mouse_rbtn_up(x, y) {
         setProp('sourceOrder', order.map(k => WEBSITES[k === a ? b : k === b ? a : k][0]).join(', '));
     }
     switch (pick) {
-        case 1: if (curHandle) show(curHandle, true).catch(e => log('error: ' + e.message)); break;
+        case 1: breaks.clear(); if (curHandle) show(curHandle, true).catch(e => log('error: ' + e.message)); break;
         case 2:
             setProp('saveToFolder', !props.saveToFolder);
             if (props.saveToFolder && curHandle && !hasLocal) { curId = ''; refresh(); }
@@ -1184,7 +1211,7 @@ function on_mouse_rbtn_up(x, y) {
             break;
         }
         case 20: try { shell.Run('explorer.exe "' + CACHE_DIR + '"', 1, false); } catch (e) { log(e.message); } break;
-        case 21: misses = {}; paused.clear(); saveMisses(); curId = ''; refresh(); break;
+        case 21: misses = {}; paused.clear(); breaks.clear(); saveMisses(); curId = ''; refresh(); break;
         case 22: setProp('limitCache', !props.limitCache); break;
         case 23: {
             let n = '';
