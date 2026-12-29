@@ -24,7 +24,7 @@
  * Errors and actions are logged to View > Console with the prefix [WebCover].
  */
 
-try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.17' }); } catch (e) { }
+try { window.DefineScript('Web Cover Fallback', { author: 'Claude', version: '1.18' }); } catch (e) { }
 
 // ---------- settings (panel properties) ----------
 const PROP = {
@@ -823,11 +823,12 @@ async function searchDiscogsList(artist, album, tracks) {
     const fits = x => take === RE_TAKE.test(x.album) && (!take || norm(album).replace(RE_SAYS_NOTHING, '').length > 2 && contains(norm(album), norm(x.album)));
     for (const [x] of [...found.values()].filter(([x]) => x.url && fits(x)).sort((a, b) => b[1] - a[1] || near(b[0]) - near(a[0])).slice(0, 3)) {
         const [, titles, count] = await discogsTracks(Number(x.id)), remixes = /mix/i.test(x.album);
+        // About as many tracks, or "Title CD2" is a part of it. Checked first: comparing the names with a release of 6000 tracks takes a second
+        if (count < 0.6 * size || count > (RE_DISC_ANY.test(album) ? 4 * size : 1.5 * size + 1)) continue;
         // The same names can be other recordings: "Track (Live)" on a collection of B-sides, or the album of the remixes
         const isSame = (a, b) => sameTrack(a, b) && (take || RE_TAKE.test(a) === RE_TAKE.test(b)) && (sameRemixer(a, b) || !mix(a) && !(remixes && mix(b)));
         const on = [...names.values()].filter(([title]) => titles.some(t => isSame(title, t))).length;
-        // About as many tracks, or "Title CD2" is a part of it
-        if (on >= 0.8 * names.size && count >= 0.6 * size && (count <= 1.5 * size + 1 || on >= names.size - 1 && RE_DISC_ANY.test(album) && count <= 4 * size)) return [x, on + ' of ' + names.size];
+        if (on >= 0.8 * names.size && (count <= 1.5 * size + 1 || on >= names.size - 1)) return [x, on + ' of ' + names.size];
     }
     return null;
 }

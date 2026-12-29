@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18
+
+- Fixed: in rare cases foobar2000's window could freeze for about a second during a search. This happened when Discogs returned a release with thousands of tracks. Such releases are now skipped at once. You get the same covers as before
+
 ## 1.17
 
 After a problem with a website or your internet connection, covers come sooner.
